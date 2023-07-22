@@ -1099,6 +1099,9 @@ type
     function MaxNode(t: PNode): PNode;
     // Find min node
     function MinNode(t: PNode): PNode;
+    // At returns node at given index
+    function Next(d: PNode): PNode;
+    function Prev(d: PNode): PNode;
     // Returns root node
     property root: PNode read Froot;
     // Returns the number of elements
@@ -4140,6 +4143,68 @@ begin
       else n := n.right;
     end;
   Result := nil;
+end;
+
+function TSplayTree<Key>.Next(d: PNode): PNode;
+var
+  root, successor: PNode;
+  cmp: Integer;
+begin
+  if d = nil then // empty nodes not allowed
+    exit(nil);
+  root := Self.root;
+  if d.right <> nil then
+  begin
+    successor := d.right;
+    while successor.left <> nil do
+      successor := successor.left;
+    exit(successor);
+  end;
+  while root <> nil do
+  begin
+    cmp := meta.comparator(d.k, root.k);
+    if cmp = 0 then
+      break
+    else if cmp < 0 then
+    begin
+      successor := root;
+      root := root.left;
+    end
+    else
+      root := root.right;
+  end;
+  Result := successor;
+end;
+
+function TSplayTree<Key>.Prev(d: PNode): PNode;
+var
+  root, predecessor: PNode;
+  cmp: Integer;
+begin
+  if d = nil then // empty nodes not allowed
+    exit(nil);
+  root := Self.root;
+  if d.left <> nil then
+  begin
+    predecessor := d.left;
+    while predecessor.right <> nil do
+      predecessor := predecessor.right;
+    Result := predecessor
+  end;
+  while root <> nil do
+  begin
+    cmp := meta.comparator(d.k, root.k);
+    if cmp = 0 then
+      break
+    else if cmp < 0 then
+      root := root.left
+    else
+    begin
+      predecessor := root;
+      root := root.right;
+    end;
+  end;
+  Result := predecessor;
 end;
 
 {$EndRegion}
