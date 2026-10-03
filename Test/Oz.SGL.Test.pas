@@ -442,6 +442,28 @@ type
 
 {$EndRegion}
 
+{$Region 'TSplayTreeTest'}
+
+  TSplayTreeTest = class(TTestCase)
+  type
+    TDoubleNode = TSplayTree<Double>.TNode;
+  public
+    tree: TSplayTree<Double>;
+    meta: TSplayTree<Double>.TSplayMeta;
+    region: PSegmentedRegion;
+    procedure SetUp; override;
+    procedure TearDown; override;
+    procedure DumpList;
+  published
+    procedure _Insert;
+    procedure _Insert2;
+    procedure _MinMax;
+    procedure _Find;
+    procedure _FindStatic;
+  end;
+
+{$EndRegion}
+
 {$Region 'TsgLinkedListTest'}
 
   TsgLinkedListTest = class(TTestCase)
@@ -3792,6 +3814,136 @@ end;
 
 {$EndRegion}
 
+{$Region 'TSplayTreeTest'}
+
+function CompareDouble(const a, b): Integer;
+begin
+  if SameValue(Double(a), Double(b)) then
+    Result := 0
+  else if Double(a) < Double(b) then
+    Result := -1
+  else
+    Result := 1;
+end;
+
+procedure TSplayTreeTest.SetUp;
+var
+  md: PsgItemMeta;
+begin
+  md := SysCtx.CreateMeta<TDoubleNode>;
+  region := SysCtx.CreateRegion(md);
+  region.Init(md, 1024 * 8);
+  meta.allocator := TSegmentedAllocator<TDoubleNode>.Create(region);
+  meta.comparator := CompareDouble;
+  tree := TSplayTree<Double>.From(meta);
+  log.Init;
+end;
+
+procedure TSplayTreeTest.TearDown;
+begin
+  tree.Free;
+  log.Free;
+end;
+
+procedure TSplayTreeTest.DumpList;
+begin
+
+end;
+
+procedure TSplayTreeTest._Insert;
+begin
+  tree.Insert(1);
+  tree.Insert(2);
+  tree.Insert(3);
+  tree.Insert(4);
+  tree.Insert(5);
+  CheckTrue(tree.size = 5);
+end;
+
+procedure TSplayTreeTest._Insert2;
+var
+  n1, n2, n3: TSplayTree<System.Double>.PNode;
+begin
+  n1 := tree.Insert(1);
+  n2 := tree.Insert(2);
+  n3 := tree.Insert(3);
+  CheckTrue(tree.size = 3);
+  CheckTrue(n1.k = 1);
+  CheckTrue(n2.k = 2);
+  CheckTrue(n3.k = 3);
+end;
+
+procedure TSplayTreeTest._MinMax;
+begin
+  tree.Insert(2);
+  tree.Insert(1);
+  tree.Insert(3);
+  CheckTrue(tree.size = 3);
+  CheckTrue(tree.MinNode(tree.root).k = 1);
+  CheckTrue(tree.MaxNode(tree.root).k = 3);
+  tree.Remove(3);
+  CheckTrue(tree.size = 2);
+  CheckTrue(tree.root.k = 2);
+  CheckTrue(tree.root.right = nil);
+  CheckTrue(tree.root.left.k = 1);
+end;
+
+procedure TSplayTreeTest._Find;
+var
+  root: TSplayTree<Double>.PNode;
+begin
+  CheckTrue(tree.Find(1) = nil);
+  CheckTrue(tree.Find(2) = nil);
+  CheckTrue(tree.Find(3) = nil);
+  tree.Insert(1);
+  tree.Insert(2);
+  tree.Insert(3);
+
+  root := tree.root;
+  CheckTrue(tree.Find(1).k = 1);
+  root := tree.root;
+
+  CheckTrue(tree.Find(2).k = 2);
+  CheckTrue(root <> tree.root);
+  root := tree.root;
+
+  CheckTrue(tree.Find(3).k = 3);
+  CheckTrue(root <> tree.root);
+  root := tree.root;
+
+  CheckTrue(tree.Find(8) = nil);
+  CheckTrue(root = tree.root);
+end;
+
+procedure TSplayTreeTest._FindStatic;
+var
+  root: TSplayTree<Double>.PNode;
+begin
+  CheckTrue(tree.FindStatic(1) = nil);
+  CheckTrue(tree.FindStatic(2) = nil);
+  CheckTrue(tree.FindStatic(3) = nil);
+  tree.Insert(-2);
+  tree.Insert(1);
+  tree.Insert(2);
+  tree.Insert(3);
+
+  tree.find(2);
+  root := tree.root;
+  CheckTrue(tree.FindStatic(1).k = 1);
+  CheckTrue(root = tree.root);
+
+  CheckTrue(tree.FindStatic(2).k = 2);
+  CheckTrue(root = tree.root);
+
+  CheckTrue(tree.FindStatic(3).k = 3);
+  CheckTrue(root = tree.root);
+
+  CheckTrue(tree.FindStatic(-2).k = -2);
+  CheckTrue(tree.find(2) = tree.root);
+end;
+
+{$EndRegion}
+
 {$Region 'TsgLinkedListTest'}
 
 procedure TsgLinkedListTest.SetUp;
@@ -4849,9 +5001,9 @@ end;
 
 initialization
 
+  RegisterTest(TSplayTreeTest.Suite);
   RegisterTest(TsgHasherTest.Suite);
   RegisterTest(TsgHashMapTest.Suite);
-
   RegisterTest(TsgRecordListTest.Suite);
   RegisterTest(TsgMapTest.Suite);
   RegisterTest(TsgSetTest.Suite);
