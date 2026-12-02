@@ -158,22 +158,29 @@ type
     N = 200;
   public
     mem: array [0 .. N - 1] of TsgFreeBlock;
+    guard: Integer;
     mm: TsgMemoryManager;
     TotalSize: Cardinal;
     StartHeap: PsgFreeBlock;
-    p: PsgFreeBlock;
     p1, p2, p3, p4, p5, p6: Pointer;
     procedure SetUp; override;
     procedure TearDown; override;
+    procedure CheckLast(p: PsgFreeBlock);
+    procedure CheckFreeList;
   published
     procedure TestAlloc;
+    procedure TestAllocSmall;
+    procedure TestInvalidSize;
     procedure TestDefragment;
+    procedure TestDefragmentTop;
     procedure TestFreeWithTop;
     procedure TestFreeWithBottom;
     procedure TestFreeWithBoth;
+    procedure TestCoalesceAll;
     procedure TestInvalidParameter;
     procedure TestRealloc;
     procedure TestRealloc2;
+    procedure TestReallocInvalid;
   end;
 
 {$EndRegion}
@@ -339,10 +346,6 @@ type
     procedure TestAdd;
     procedure TestDelete;
     procedure TestInsert;
-    procedure TestRemove;
-    procedure TestExchange;
-    procedure TestSort;
-    procedure TestReverse;
   end;
 
 {$EndRegion}
@@ -650,7 +653,8 @@ end;
 class function TPerson.GetMeta: PPsgItemMeta;
 begin
   if Meta = nil then
-    Meta := SysCtx.CreateMeta<TTestRecord>(FreePerson);
+    // The linked-list node has a 16-byte link header before the value.
+    Meta := SysCtx.CreateMeta<TsgLinkedList<TPerson>.TItem>(FreePerson);
   Result := @Meta;
 end;
 
@@ -989,157 +993,250 @@ end;
 procedure TsgMemoryManagerTest.SetUp;
 begin
   inherited;
+  guard := 12345;
   TotalSize := sizeof(TsgFreeBlock) * N;
   StartHeap := @mem[0];
   mm.Init(StartHeap, TotalSize);
+  Assert(guard = 12345);
 end;
 
 procedure TsgMemoryManagerTest.TearDown;
 begin
   inherited;
+  CheckTrue(guard = 12345);
+end;
+
+procedure TsgMemoryManagerTest.CheckFreeList;
+var
+  p: PsgFreeBlock;
+  prevEnd: NativeUInt;
+begin
+  prevEnd := 0;
+  p := mm.Avail;
+  while p <> nil do
+  begin
+    CheckTrue(p.Size >= TsgMemoryManager.MinSize);
+    CheckTrue((NativeUInt(p) and 3) = 0);
+    CheckTrue(NativeUInt(p) >= NativeUInt(StartHeap));
+    CheckTrue(NativeUInt(p) + p.Size <= NativeUInt(mm.TopMemory));
+    if prevEnd <> 0 then
+      CheckTrue(NativeUInt(p) >= prevEnd);
+    prevEnd := NativeUInt(p) + p.Size;
+    p := p.Next;
+  end;
 end;
 
 procedure TsgMemoryManagerTest.TestAlloc;
+var
+  off: NativeUInt;
 begin
+  off := 0;
   p1 := mm.Alloc(8);
-  CheckTrue(p1 = StartHeap);
-  CheckTrue(mm.Avail = PsgFreeBlock(PByte(StartHeap) + 8));
+  CheckTrue(p1 = PsgFreeBlock(PByte(StartHeap) + off));
+  Inc(off, mm.BlockSize(8));
+  CheckTrue(mm.Avail = PsgFreeBlock(PByte(StartHeap) + off));
   CheckTrue(mm.Avail.Next = nil);
-  CheckTrue(mm.Avail.Size = TotalSize - 8);
+  CheckTrue(mm.Avail.Size = TotalSize - off);
 
   p2 := mm.Alloc(32);
-  CheckTrue(p2 = PsgFreeBlock(PByte(StartHeap) + 8));
-  CheckTrue(mm.Avail = PsgFreeBlock(PByte(StartHeap) + 40));
+  CheckTrue(p2 = PsgFreeBlock(PByte(StartHeap) + off));
+  Inc(off, mm.BlockSize(32));
+  CheckTrue(mm.Avail = PsgFreeBlock(PByte(StartHeap) + off));
   CheckTrue(mm.Avail.Next = nil);
-  CheckTrue(mm.Avail.Size = TotalSize - 40);
+  CheckTrue(mm.Avail.Size = TotalSize - off);
 
   p3 := mm.Alloc(40);
-  CheckTrue(p3 = PsgFreeBlock(PByte(StartHeap) + 40));
-  CheckTrue(mm.Avail = PsgFreeBlock(PByte(StartHeap) + 80));
+  CheckTrue(p3 = PsgFreeBlock(PByte(StartHeap) + off));
+  Inc(off, mm.BlockSize(40));
+  CheckTrue(mm.Avail = PsgFreeBlock(PByte(StartHeap) + off));
   CheckTrue(mm.Avail.Next = nil);
-  CheckTrue(mm.Avail.Size = TotalSize - 80);
+  CheckTrue(mm.Avail.Size = TotalSize - off);
 
   p4 := mm.Alloc(16);
-  CheckTrue(p4 = PsgFreeBlock(PByte(StartHeap) + 80));
-  CheckTrue(mm.Avail = PsgFreeBlock(PByte(StartHeap) + 96));
+  CheckTrue(p4 = PsgFreeBlock(PByte(StartHeap) + off));
+  Inc(off, mm.BlockSize(16));
+  CheckTrue(mm.Avail = PsgFreeBlock(PByte(StartHeap) + off));
   CheckTrue(mm.Avail.Next = nil);
-  CheckTrue(mm.Avail.Size = TotalSize - 96);
+  CheckTrue(mm.Avail.Size = TotalSize - off);
 
   p5 := mm.Alloc(256);
-  CheckTrue(p5 = PsgFreeBlock(PByte(StartHeap) + 96));
-  CheckTrue(mm.Avail = PsgFreeBlock(PByte(StartHeap) + 352));
+  CheckTrue(p5 = PsgFreeBlock(PByte(StartHeap) + off));
+  Inc(off, mm.BlockSize(256));
+  CheckTrue(mm.Avail = PsgFreeBlock(PByte(StartHeap) + off));
   CheckTrue(mm.Avail.Next = nil);
-  CheckTrue(mm.Avail.Size = TotalSize - 352);
+  CheckTrue(mm.Avail.Size = TotalSize - off);
 
   p6 := mm.Alloc(64);
-  CheckTrue(p6 = PsgFreeBlock(PByte(StartHeap) + 352));
-  CheckTrue(mm.Avail = PsgFreeBlock(PByte(StartHeap) + 416));
+  CheckTrue(p6 = PsgFreeBlock(PByte(StartHeap) + off));
+  Inc(off, mm.BlockSize(64));
+  CheckTrue(mm.Avail = PsgFreeBlock(PByte(StartHeap) + off));
   CheckTrue(mm.Avail.Next = nil);
-  CheckTrue(mm.Avail.Size = TotalSize - 416);
+  CheckTrue(mm.Avail.Size = TotalSize - off);
+  CheckFreeList;
+end;
+
+procedure TsgMemoryManagerTest.TestAllocSmall;
+var
+  i: Integer;
+begin
+  p1 := mm.Alloc(8);
+  p2 := mm.Alloc(8);
+  CheckTrue(p1 <> nil);
+  CheckTrue(p2 <> nil);
+  CheckTrue(mm.BlockSize(8) >= TsgMemoryManager.MinSize);
+  for i := 0 to 7 do
+    PByte(p2)[i] := $A0 + i;
+  mm.Dealloc(p1, 8);
+  for i := 0 to 7 do
+    CheckTrue(PByte(p2)[i] = $A0 + i);
+  CheckFreeList;
+end;
+
+procedure TsgMemoryManagerTest.TestInvalidSize;
+var
+  ok: Boolean;
+begin
+  ok := False;
+  try
+    mm.Alloc(0);
+  except
+    ok := True;
+  end;
+  CheckTrue(ok);
+
+  p1 := mm.Alloc(16);
+  ok := False;
+  try
+    mm.Dealloc(p1, 0);
+  except
+    ok := True;
+  end;
+  CheckTrue(ok);
+end;
+
+procedure TsgMemoryManagerTest.TestDefragmentTop;
+var
+  top: PsgFreeBlock;
+begin
+  TestAlloc;
+  top := mm.Avail;
+  CheckTrue(mm.Avail = top);
+
+  mm.Dealloc(p6, 64); // p6 is adjacent to the top block from below
+  CheckTrue(mm.Avail = p6);
+  CheckTrue(mm.Avail.Next = nil);
+  CheckLast(mm.Avail);
+  CheckTrue(NativeUInt(mm.Avail) + mm.Avail.Size = NativeUInt(mm.TopMemory));
+  CheckFreeList;
 end;
 
 procedure TsgMemoryManagerTest.TestDefragment;
+var
+  p, top: PsgFreeBlock;
 begin
   TestAlloc;
+  top := mm.Avail;
   mm.Dealloc(p1, 8);
   mm.Dealloc(p3, 40);
   mm.Dealloc(p5, 256);
+
   p := mm.Avail;
   CheckTrue(p = p1);
-  CheckTrue(p.Size = 8);
+  CheckTrue(p.Size = mm.BlockSize(8));
   p := p.Next;
   CheckTrue(p = p3);
-  CheckTrue(p.Size = 40);
+  CheckTrue(p.Size = mm.BlockSize(40));
   p := p.Next;
   CheckTrue(p = p5);
-  CheckTrue(p.Size = 256);
+  CheckTrue(p.Size = mm.BlockSize(256));
   p := p.Next;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 416));
-  CheckTrue(p.Size = 1184);
+  CheckTrue(p = top);
+  CheckLast(p);
+  CheckFreeList;
+end;
+
+procedure TsgMemoryManagerTest.CheckLast(p: PsgFreeBlock);
+begin
+  var rest := PByte(mm.TopMemory) - PByte(p);
+  CheckTrue(p.Size = rest);
   CheckTrue(p.Next = nil);
 end;
 
 procedure TsgMemoryManagerTest.TestFreeWithTop;
+var
+  top: PsgFreeBlock;
 begin
   TestAlloc;
+  top := mm.Avail;
   mm.Dealloc(p2, 32);
-  CheckTrue(p2 = PsgFreeBlock(PByte(StartHeap) + 8));
-  p := mm.Avail;
-  CheckTrue(p = p2);
-  CheckTrue(p.Size = 32);
-  p := p.Next;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 416));
-  CheckTrue(p.Size = 1184);
-  CheckTrue(p.Next = nil);
+  CheckTrue(mm.Avail = p2);
+  CheckTrue(PsgFreeBlock(p2).Size = mm.BlockSize(32));
+  CheckTrue(PsgFreeBlock(p2).Next = top);
 
   mm.Dealloc(p1, 8);
-  CheckTrue(p1 = @Self.mem);
-  p := mm.Avail;
-  CheckTrue(p = p1);
-  CheckTrue(p.Size = 40);
-  p := p.Next;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 416));
-  CheckTrue(p.Size = 1184);
-  CheckTrue(p.Next = nil);
+  CheckTrue(mm.Avail = p1);
+  CheckTrue(PsgFreeBlock(p1).Size = mm.BlockSize(8) + mm.BlockSize(32));
+  CheckTrue(PsgFreeBlock(p1).Next = top);
+  CheckLast(top);
+  CheckFreeList;
 end;
 
 procedure TsgMemoryManagerTest.TestFreeWithBottom;
+var
+  top: PsgFreeBlock;
 begin
   TestAlloc;
+  top := mm.Avail;
   mm.Dealloc(p2, 32);
-  CheckTrue(p2 = PsgFreeBlock(PByte(StartHeap) + 8));
-  p := mm.Avail;
-  CheckTrue(p = p2);
-  CheckTrue(p.Size = 32);
-  p := p.Next;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 416));
-  CheckTrue(p.Size = 1184);
-  CheckTrue(p.Next = nil);
+  CheckTrue(mm.Avail = p2);
+  CheckTrue(PsgFreeBlock(p2).Size = mm.BlockSize(32));
+  CheckTrue(PsgFreeBlock(p2).Next = top);
 
-  mm.Dealloc(p3, 40);
-  CheckTrue(p3 = PsgFreeBlock(PByte(StartHeap) + 40));
-  p := mm.Avail;
-  CheckTrue(p = p2);
-  p := p.Next;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 416));
-  CheckTrue(p.Size = 1184);
-  CheckTrue(p.Next = nil);
+  mm.Dealloc(p3, 40); // p3 is adjacent to p2 from above
+  CheckTrue(mm.Avail = p2);
+  CheckTrue(PsgFreeBlock(p2).Size = mm.BlockSize(32) + mm.BlockSize(40));
+  CheckTrue(PsgFreeBlock(p2).Next = top);
+  CheckLast(top);
+  CheckFreeList;
 end;
 
 procedure TsgMemoryManagerTest.TestFreeWithBoth;
+var
+  top: PsgFreeBlock;
 begin
   TestAlloc;
+  top := mm.Avail;
+
   mm.Dealloc(p1, 8);
-  CheckTrue(p1 = @Self.mem);
-  p := mm.Avail;
-  CheckTrue(p = p1);
-  CheckTrue(p.Size = 8);
-  p := p.Next;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 416));
-  CheckTrue(p.Size = 1184);
-  CheckTrue(p.Next = nil);
+  CheckTrue(mm.Avail = p1);
+  CheckTrue(PsgFreeBlock(p1).Size = mm.BlockSize(8));
 
   mm.Dealloc(p3, 40);
-  CheckTrue(p3 = PsgFreeBlock(PByte(StartHeap) + 40));
-  p := mm.Avail;
-  CheckTrue(p = p1);
-  p := p.Next;
-  CheckTrue(p = p3);
-  CheckTrue(p.Size = 40);
-  p := p.Next;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 416));
-  CheckTrue(p.Size = 1184);
-  CheckTrue(p.Next = nil);
+  CheckTrue(mm.Avail = p1);
+  CheckTrue(PsgFreeBlock(p1).Next = PsgFreeBlock(p3));
+  CheckTrue(PsgFreeBlock(p3).Size = mm.BlockSize(40));
 
   mm.Dealloc(p2, 32);
-  CheckTrue(p2 = PsgFreeBlock(PByte(StartHeap) + 8));
-  p := mm.Avail;
-  CheckTrue(p = p1);
-  CheckTrue(p.Size = 80);
-  p := p.Next;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 416));
-  CheckTrue(p.Size = 1184);
-  CheckTrue(p.Next = nil);
+  CheckTrue(mm.Avail = p1);
+  CheckTrue(PsgFreeBlock(p1).Size = mm.BlockSize(8) + mm.BlockSize(32) + mm.BlockSize(40));
+  CheckTrue(PsgFreeBlock(p1).Next = top);
+  CheckLast(top);
+  CheckFreeList;
+end;
+
+procedure TsgMemoryManagerTest.TestCoalesceAll;
+begin
+  TestAlloc;
+  mm.Dealloc(p4, 16);
+  mm.Dealloc(p2, 32);
+  mm.Dealloc(p6, 64);
+  mm.Dealloc(p1, 8);
+  mm.Dealloc(p5, 256);
+  mm.Dealloc(p3, 40);
+  CheckTrue(mm.Avail = StartHeap);
+  CheckTrue(mm.Avail.Size = TotalSize);
+  CheckTrue(mm.Avail.Next = nil);
+  CheckFreeList;
 end;
 
 procedure TsgMemoryManagerTest.TestInvalidParameter;
@@ -1168,15 +1265,16 @@ end;
 
 procedure TsgMemoryManagerTest.TestRealloc;
 var
+  p, top: PsgFreeBlock;
   pb: PByte;
   i: Integer;
 begin
   p1 := mm.Alloc(8);
   CheckTrue(p1 = StartHeap);
-  p := mm.Avail;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 8));
-  CheckTrue(p.Size = 1592);
-  CheckTrue(p.Next = nil);
+  top := mm.Avail;
+  CheckTrue(top = PsgFreeBlock(PByte(StartHeap) + mm.BlockSize(8)));
+  CheckTrue(top.Size = TotalSize - mm.BlockSize(8));
+  CheckTrue(top.Next = nil);
 
   pb := p1;
   for i := 1 to 8 do
@@ -1185,6 +1283,7 @@ begin
     Inc(pb);
   end;
   p2 := mm.Realloc(p1, 8, 40);
+  CheckTrue(p2 = p1);
   pb := p2;
   for i := 1 to 8 do
   begin
@@ -1196,38 +1295,32 @@ begin
     CheckTrue(pb^ = 0);
     Inc(pb);
   end;
-  CheckTrue(p1 = p2);
   p := mm.Avail;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 40));
-  CheckTrue(p.Size = 1560);
+  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + mm.BlockSize(40)));
+  CheckTrue(p.Size = TotalSize - mm.BlockSize(40));
   CheckTrue(p.Next = nil);
+  CheckFreeList;
 
   p3 := mm.Alloc(8);
-  CheckTrue(p1 = StartHeap);
+  CheckTrue(p3 = PsgFreeBlock(PByte(StartHeap) + mm.BlockSize(40)));
   p := mm.Avail;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 48));
-  CheckTrue(p.Size = 1552);
+  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + mm.BlockSize(40) + mm.BlockSize(8)));
+  CheckTrue(p.Size = TotalSize - mm.BlockSize(40) - mm.BlockSize(8));
   CheckTrue(p.Next = nil);
 
   mm.Dealloc(p2, 40);
-  CheckTrue(p2 = StartHeap);
-  p := mm.Avail;
-  CheckTrue(p = StartHeap);
-  CheckTrue(p.Size = 40);
-  p := p.Next;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 48));
-  CheckTrue(p.Size = 1552);
-  CheckTrue(p.Next = nil);
+  CheckTrue(mm.Avail = p2);
+  CheckTrue(PsgFreeBlock(p2).Size = mm.BlockSize(40));
+  CheckTrue(PsgFreeBlock(p2).Next = p);
+  CheckLast(p);
+  CheckFreeList;
 
   p4 := mm.Alloc(8);
-  CheckTrue(p4 = StartHeap);
-  p := mm.Avail;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 8));
-  CheckTrue(p.Size = 32);
-  p := p.Next;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 48));
-  CheckTrue(p.Size = 1552);
-  CheckTrue(p.Next = nil);
+  CheckTrue(p4 = p2);
+  CheckTrue(mm.Avail = PsgFreeBlock(PByte(StartHeap) + mm.BlockSize(8)));
+  CheckTrue(mm.Avail.Size = mm.BlockSize(40) - mm.BlockSize(8));
+  CheckTrue(mm.Avail.Next = p);
+  CheckFreeList;
 
   pb := p4;
   for i := 1 to 8 do
@@ -1235,82 +1328,71 @@ begin
     pb^ := i;
     Inc(pb);
   end;
-  p5 := mm.Realloc(p4, 8, 16);
+  p5 := mm.Realloc(p4, 8, 24);
+  CheckTrue(p5 = p4);
   pb := p5;
   for i := 1 to 8 do
   begin
     CheckTrue(pb^ = i);
     Inc(pb);
   end;
-  for i := 9 to 16 do
+  for i := 9 to 24 do
   begin
     CheckTrue(pb^ = 0);
     Inc(pb);
   end;
-  CheckTrue(p5 = StartHeap);
   p := mm.Avail;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 16));
-  CheckTrue(p.Size = 24);
-  p := p.Next;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 48));
-  CheckTrue(p.Size = 1552);
-  CheckTrue(p.Next = nil);
+  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + mm.BlockSize(24)));
+  CheckTrue(p.Size = mm.BlockSize(40) - mm.BlockSize(24));
+  CheckTrue(p.Next = PsgFreeBlock(PByte(StartHeap) + mm.BlockSize(40) + mm.BlockSize(8)));
+  CheckFreeList;
 
   // To avoid leaks, you must always return
   // the same amount of memory that was reserved.
   pb := p5;
-  for i := 1 to 16 do
+  for i := 1 to 24 do
   begin
     pb^ := i;
     Inc(pb);
   end;
-  p6 := mm.Realloc(p5, 16, 40);
+  p6 := mm.Realloc(p5, 24, 40);
+  CheckTrue(p6 = p5);
   pb := p6;
-  for i := 1 to 16 do
+  for i := 1 to 24 do
   begin
     CheckTrue(pb^ = i);
     Inc(pb);
   end;
-  for i := 17 to 40 do
+  for i := 25 to 40 do
   begin
     CheckTrue(pb^ = 0);
     Inc(pb);
   end;
-  CheckTrue(p6 = StartHeap);
-  p := mm.Avail;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 48));
-  CheckTrue(p.Size = 1552);
-  CheckTrue(p.Next = nil);
+  CheckTrue(mm.Avail = PsgFreeBlock(PByte(StartHeap) + mm.BlockSize(40) + mm.BlockSize(8)));
+  CheckTrue(mm.Avail.Size = TotalSize - mm.BlockSize(40) - mm.BlockSize(8));
+  CheckTrue(mm.Avail.Next = nil);
+  CheckFreeList;
 end;
 
 procedure TsgMemoryManagerTest.TestRealloc2;
 var
-  p7, p8: Pointer;
+  p, top, p7, p8: PsgFreeBlock;
+  topSize: NativeUInt;
   pb: PByte;
   i: Integer;
 begin
   TestAlloc;
-  mm.Dealloc(p1, 8);
-  CheckTrue(p1 = @Self.mem);
-  p := mm.Avail;
-  CheckTrue(p = p1);
-  CheckTrue(p.Size = 8);
-  p := p.Next;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 416));
-  CheckTrue(p.Size = 1184);
-  CheckTrue(p.Next = nil);
+  top := mm.Avail;
+  topSize := top.Size; // the header is overwritten once the block is allocated
 
+  mm.Dealloc(p1, 8);
   mm.Dealloc(p3, 40);
-  CheckTrue(p3 = PsgFreeBlock(PByte(StartHeap) + 40));
-  p := mm.Avail;
-  CheckTrue(p = p1);
-  p := p.Next;
-  CheckTrue(p = p3);
-  CheckTrue(p.Size = 40);
-  p := p.Next;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 416));
-  CheckTrue(p.Size = 1184);
-  CheckTrue(p.Next = nil);
+  CheckTrue(mm.Avail = p1);
+  CheckTrue(PsgFreeBlock(p1).Size = mm.BlockSize(8));
+  CheckTrue(PsgFreeBlock(p1).Next = PsgFreeBlock(p3));
+  CheckTrue(PsgFreeBlock(p3).Size = mm.BlockSize(40));
+  CheckTrue(PsgFreeBlock(p3).Next = top);
+  CheckFreeList;
 
   pb := p4;
   for i := 1 to 16 do
@@ -1319,7 +1401,8 @@ begin
     Inc(pb);
   end;
   p7 := mm.Realloc(p4, 16, 64);
-  pb := p7;
+  CheckTrue(p7 = top); // no room in place: the block is moved to the top
+  pb := PByte(p7);
   for i := 1 to 16 do
   begin
     CheckTrue(pb^ = i);
@@ -1330,17 +1413,18 @@ begin
     CheckTrue(pb^ = 0);
     Inc(pb);
   end;
-  CheckTrue(p7 = PsgFreeBlock(PByte(StartHeap) + 416));
   p := mm.Avail;
   CheckTrue(p = p1);
-  CheckTrue(p.Size = 8);
+  CheckTrue(p.Size = mm.BlockSize(8));
   p := p.Next;
   CheckTrue(p = p3);
-  CheckTrue(p.Size = 56);
+  CheckTrue(p.Size = mm.BlockSize(40) + mm.BlockSize(16)); // p4 was freed below p3
   p := p.Next;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 480));
-  CheckTrue(p.Size = 1120);
+  CheckTrue(p = PsgFreeBlock(PByte(top) + mm.BlockSize(64)));
+  CheckTrue(p.Size = topSize - mm.BlockSize(64));
   CheckTrue(p.Next = nil);
+  CheckLast(p);
+  CheckFreeList;
 
   pb := p2;
   for i := 1 to 32 do
@@ -1349,7 +1433,8 @@ begin
     Inc(pb);
   end;
   p8 := mm.Realloc(p2, 32, 128);
-  pb := p8;
+  CheckTrue(p8 = PsgFreeBlock(PByte(top) + mm.BlockSize(64)));
+  pb := PByte(p8);
   for i := 1 to 32 do
   begin
     CheckTrue(pb^ = i);
@@ -1360,14 +1445,45 @@ begin
     CheckTrue(pb^ = 0);
     Inc(pb);
   end;
-  CheckTrue(p8 = PsgFreeBlock(PByte(StartHeap) + 480));
   p := mm.Avail;
   CheckTrue(p = p1);
-  CheckTrue(p.Size = 96);
+  CheckTrue(p.Size = mm.BlockSize(8) + mm.BlockSize(32) + mm.BlockSize(40) + mm.BlockSize(16));
   p := p.Next;
-  CheckTrue(p = PsgFreeBlock(PByte(StartHeap) + 608));
-  CheckTrue(p.Size = 992);
+  CheckTrue(p = PsgFreeBlock(PByte(top) + mm.BlockSize(64) + mm.BlockSize(128)));
+  CheckTrue(p.Size = topSize - mm.BlockSize(64) - mm.BlockSize(128));
   CheckTrue(p.Next = nil);
+  CheckLast(p);
+  CheckFreeList;
+end;
+
+procedure TsgMemoryManagerTest.TestReallocInvalid;
+var
+  ok: Boolean;
+begin
+  p1 := mm.Alloc(16);
+  ok := False;
+  try
+    mm.Realloc(p1, 16, 0);
+  except
+    ok := True;
+  end;
+  CheckTrue(ok);
+
+  ok := False;
+  try
+    mm.Realloc(p1, 16, 16); // not a growth
+  except
+    ok := True;
+  end;
+  CheckTrue(ok);
+
+  ok := False;
+  try
+    mm.Realloc(p1, 16, 8); // shrink
+  except
+    ok := True;
+  end;
+  CheckTrue(ok);
 end;
 
 {$EndRegion}
@@ -2171,8 +2287,28 @@ begin
 end;
 
 procedure TsgItemTest.TestWeakRef;
+type
+  TWeakRef = record
+    [Weak] Intf: IIntId;
+  end;
+var
+  a, b: TWeakRef;
+  owner: IIntId;
 begin
-  // WeakRef
+  owner := TIntId.Create;
+  owner.Id := 42;
+  a.Intf := owner;
+  b.Intf := nil;
+  InitItem<TWeakRef>(a);
+  CheckTrue(meta.h.HasWeakRef);
+  item.Assign(b);
+  CheckTrue(a.Intf = nil);
+  b.Intf := owner;
+  item.Assign(b);
+  CheckTrue(a.Intf <> nil);
+  CheckTrue(a.Intf.Id = 42);
+  item.Free;
+  CheckTrue(a.Intf = nil);
 end;
 
 procedure TsgItemTest.TestDynArray;
@@ -2452,6 +2588,11 @@ end;
 
 {$Region 'TsgTupleMetaTest'}
 
+function AlignTupleSize(Size: Integer): Integer;
+begin
+  Result := ((Size + SizeOf(Pointer) - 1) div SizeOf(Pointer)) * SizeOf(Pointer);
+end;
+
 procedure TsgTupleMetaTest.SetUp;
 begin
   inherited;
@@ -2465,7 +2606,7 @@ end;
 procedure TsgTupleMetaTest._TupleOffset;
 var
   te: TsgTupleElementMeta;
-  offset: Cardinal;
+  offset: Integer;
   b1, b2: Byte;
   w1, w2: Word;
   d1, d2: Double;
@@ -2483,7 +2624,7 @@ begin
   offset := te.NextTupleOffset(False);
   CheckTrue(offset = 1);
   offset := te.NextTupleOffset(True);
-  CheckTrue(offset = 4);
+  CheckTrue(offset = AlignTupleSize(1), 'byte aligned');
   CheckTrue(not Assigned(te.Free));
   CheckTrue(Assigned(te.Assign));
   b1 := 123; b2 := 75;
@@ -2497,7 +2638,7 @@ begin
   offset := te.NextTupleOffset(False);
   CheckTrue(offset = 2);
   offset := te.NextTupleOffset(True);
-  CheckTrue(offset = 4);
+  CheckTrue(offset = AlignTupleSize(2), 'word aligned');
   CheckTrue(not Assigned(te.Free));
   CheckTrue(Assigned(te.Assign));
   w1 := 12349; w2 := 705;
@@ -2506,11 +2647,11 @@ begin
 
   // Integer
   te.Init<Integer>;
-  CheckTrue(te.Meta.ItemSize = 4);
+  CheckTrue(te.Meta.ItemSize = SizeOf(Integer));
   offset := te.NextTupleOffset(False);
-  CheckTrue(offset = 4);
+  CheckTrue(offset = SizeOf(Integer));
   offset := te.NextTupleOffset(True);
-  CheckTrue(offset = 4);
+  CheckTrue(offset = AlignTupleSize(SizeOf(Integer)));
   CheckTrue(not Assigned(te.Free));
   CheckTrue(Assigned(te.Assign));
   i1 := 12279349; i2 := 70564;
@@ -2558,11 +2699,11 @@ begin
 
   // string
   te.Init<string>;
-  CheckTrue(te.Meta.ItemSize = 4);
+  CheckTrue(te.Meta.ItemSize = SizeOf(string), 'string size');
   offset := te.NextTupleOffset(False);
-  CheckTrue(offset = 4);
+  CheckTrue(offset = SizeOf(string), 'string unaligned');
   offset := te.NextTupleOffset(True);
-  CheckTrue(offset = 4);
+  CheckTrue(offset = AlignTupleSize(SizeOf(string)), 'string aligned');
   CheckTrue(Assigned(te.Free));
   CheckTrue(Assigned(te.Assign));
   s1 := '12279349'; s2 := '70564';
@@ -2573,11 +2714,11 @@ begin
 
   // TPerson
   te.Init<TPerson>;
-  CheckTrue(te.Meta.ItemSize = 8);
+  CheckTrue(te.Meta.ItemSize = SizeOf(TPerson), 'person size');
   offset := te.NextTupleOffset(False);
-  CheckTrue(offset = 8);
+  CheckTrue(offset = SizeOf(TPerson), 'person unaligned');
   offset := te.NextTupleOffset(True);
-  CheckTrue(offset = 8);
+  CheckTrue(offset = AlignTupleSize(SizeOf(TPerson)), 'person aligned');
   CheckTrue(Assigned(te.Free));
   CheckTrue(Assigned(te.Assign));
   p1 := TPerson.From('sd12279349');
@@ -2604,19 +2745,19 @@ begin
   te1 := PairMeta.Get(1);
   CheckTrue(te0.Size = sizeof(TVector));
   CheckTrue(te0.Offset = 0);
-  CheckTrue(te1.Size = sizeof(string));
-  CheckTrue(te1.Offset = 24);
-  CheckTrue(PairMeta.Size = 28);
+  CheckTrue(te1.Size = SizeOf(string));
+  CheckTrue(te1.Offset = SizeOf(TVector));
+  CheckTrue(PairMeta.Size = SizeOf(TVector) + AlignTupleSize(SizeOf(string)));
   // create a word-aligned pair
   PairMetaAligned.MakePair<TVector, string>(nil, True);
   // check total size, element addresses and offsets
   te0 := PairMetaAligned.Get(0);
   te1 := PairMetaAligned.Get(1);
-  CheckTrue(te0.Size = sizeof(TVector));
+  CheckTrue(te0.Size = SizeOf(TVector));
   CheckTrue(te0.Offset = 0);
-  CheckTrue(te1.Size = sizeof(string));
-  CheckTrue(te1.Offset = 24);
-  CheckTrue(PairMeta.Size = 28);
+  CheckTrue(te1.Size = SizeOf(string));
+  CheckTrue(te1.Offset = SizeOf(TVector));
+  CheckTrue(PairMetaAligned.Size = SizeOf(TVector) + AlignTupleSize(SizeOf(string)));
 end;
 
 procedure TsgTupleMetaTest._MakeTrio;
@@ -2630,13 +2771,13 @@ begin
   te0 := TrioMeta.Get(0);
   te1 := TrioMeta.Get(1);
   te2 := TrioMeta.Get(2);
-  CheckTrue(te0.Size = 4);
+  CheckTrue(te0.Size = SizeOf(Pointer));
   CheckTrue(te0.Offset = 0);
-  CheckTrue(te1.Size = 24);
-  CheckTrue(te1.Offset = 4);
-  CheckTrue(te2.Size = 4);
-  CheckTrue(te2.Offset = 28);
-  CheckTrue(TrioMeta.Size = 32);
+  CheckTrue(te1.Size = SizeOf(TVector));
+  CheckTrue(te1.Offset = SizeOf(Pointer));
+  CheckTrue(te2.Size = SizeOf(Integer));
+  CheckTrue(te2.Offset = SizeOf(Pointer) + SizeOf(TVector));
+  CheckTrue(TrioMeta.Size = SizeOf(Pointer) + SizeOf(TVector) + AlignTupleSize(SizeOf(Integer)));
 end;
 
 procedure TsgTupleMetaTest._MakeQuad;
@@ -2651,15 +2792,16 @@ begin
   te1 := QuadMeta.Get(1);
   te2 := QuadMeta.Get(2);
   te3 := QuadMeta.Get(3);
-  CheckTrue(te0.Size = 4);
+  CheckTrue(te0.Size = SizeOf(Pointer));
   CheckTrue(te0.Offset = 0);
-  CheckTrue(te1.Size = 24);
-  CheckTrue(te1.Offset = 4);
-  CheckTrue(te2.Size = 8);
-  CheckTrue(te2.Offset = 28);
-  CheckTrue(te3.Size = 4);
-  CheckTrue(te3.Offset = 36);
-  CheckTrue(QuadMeta.Size = 40);
+  CheckTrue(te1.Size = SizeOf(TVector));
+  CheckTrue(te1.Offset = SizeOf(Pointer));
+  CheckTrue(te2.Size = SizeOf(TPerson));
+  CheckTrue(te2.Offset = SizeOf(Pointer) + SizeOf(TVector));
+  CheckTrue(te3.Size = SizeOf(Integer));
+  CheckTrue(te3.Offset = SizeOf(Pointer) + SizeOf(TVector) + SizeOf(TPerson));
+  CheckTrue(QuadMeta.Size = SizeOf(Pointer) + SizeOf(TVector) + SizeOf(TPerson) +
+    AlignTupleSize(SizeOf(Integer)));
 end;
 
 procedure TsgTupleMetaTest._Cat;
@@ -2677,17 +2819,19 @@ begin
   te2 := tupleMeta.Get(2);
   te3 := tupleMeta.Get(3);
   te4 := tupleMeta.Get(4);
-  CheckTrue(te0.Size = sizeof(TVector));
+  CheckTrue(te0.Size = SizeOf(TVector));
   CheckTrue(te0.Offset = 0);
-  CheckTrue(te1.Size = sizeof(string));
-  CheckTrue(te1.Offset = 24);
-  CheckTrue(te2.Size = sizeof(Pointer));
-  CheckTrue(te2.Offset = 28);
-  CheckTrue(te3.Size = sizeof(TPerson));
-  CheckTrue(te3.Offset = 32);
-  CheckTrue(te4.Size = sizeof(Integer));
-  CheckTrue(te4.Offset = 40);
-  CheckTrue(tupleMeta.Size = 44);
+  CheckTrue(te1.Size = SizeOf(string));
+  CheckTrue(te1.Offset = SizeOf(TVector));
+  CheckTrue(te2.Size = SizeOf(Pointer));
+  CheckTrue(te2.Offset = SizeOf(TVector) + AlignTupleSize(SizeOf(string)));
+  CheckTrue(te3.Size = SizeOf(TPerson));
+  CheckTrue(te3.Offset = SizeOf(TVector) + AlignTupleSize(SizeOf(string)) +
+    AlignTupleSize(SizeOf(Pointer)));
+  CheckTrue(te4.Size = SizeOf(Integer));
+  CheckTrue(te4.Offset = SizeOf(TVector) + AlignTupleSize(SizeOf(string)) +
+    AlignTupleSize(SizeOf(Pointer)) + AlignTupleSize(SizeOf(TPerson)));
+  CheckTrue(tupleMeta.Size = te4.Offset + AlignTupleSize(SizeOf(Integer)));
 end;
 
 procedure TsgTupleMetaTest._Add;
@@ -2701,22 +2845,22 @@ begin
   // check total size, element addresses and offsets
   te0 := tupleMeta.Get(0);
   te1 := tupleMeta.Get(1);
-  CheckTrue(te0.Size = 24);
+  CheckTrue(te0.Size = SizeOf(TVector));
   CheckTrue(te0.Offset = 0);
-  CheckTrue(te1.Size = 4);
-  CheckTrue(te1.Offset = 24);
-  CheckTrue(tupleMeta.Size = 28);
+  CheckTrue(te1.Size = SizeOf(string));
+  CheckTrue(te1.Offset = SizeOf(TVector));
+  CheckTrue(tupleMeta.Size = SizeOf(TVector) + AlignTupleSize(SizeOf(string)));
   tupleMeta.Add<Byte>(nil, True);
   te0 := tupleMeta.Get(0);
   te1 := tupleMeta.Get(1);
   te2 := tupleMeta.Get(2);
-  CheckTrue(te0.Size = 24);
+  CheckTrue(te0.Size = SizeOf(TVector));
   CheckTrue(te0.Offset = 0);
-  CheckTrue(te1.Size = 4);
-  CheckTrue(te1.Offset = 24);
+  CheckTrue(te1.Size = SizeOf(string));
+  CheckTrue(te1.Offset = SizeOf(TVector));
   CheckTrue(te2.Size = 1);
-  CheckTrue(te2.Offset = 28);
-  CheckTrue(tupleMeta.Size = 32);
+  CheckTrue(te2.Offset = SizeOf(TVector) + AlignTupleSize(SizeOf(string)));
+  CheckTrue(tupleMeta.Size = te2.Offset + AlignTupleSize(1));
 end;
 
 procedure TsgTupleMetaTest._Insert;
@@ -2729,22 +2873,22 @@ begin
   // check total size, element addresses and offsets
   te0 := Tuple.Get(0);
   te1 := Tuple.Get(1);
-  CheckTrue(te0.Size = 24);
+  CheckTrue(te0.Size = SizeOf(TVector));
   CheckTrue(te0.Offset = 0);
-  CheckTrue(te1.Size = 4);
-  CheckTrue(te1.Offset = 24);
-  CheckTrue(Tuple.Size = 28);
+  CheckTrue(te1.Size = SizeOf(string));
+  CheckTrue(te1.Offset = SizeOf(TVector));
+  CheckTrue(Tuple.Size = SizeOf(TVector) + AlignTupleSize(SizeOf(string)));
   Tuple.Insert<Byte>(nil, True);
   te0 := Tuple.Get(0);
   te1 := Tuple.Get(1);
   te2 := Tuple.Get(2);
   CheckTrue(te0.Size = 1);
   CheckTrue(te0.Offset = 0);
-  CheckTrue(te1.Size = 24);
-  CheckTrue(te1.Offset = 4);
-  CheckTrue(te2.Size = 4);
-  CheckTrue(te2.Offset = 28);
-  CheckTrue(Tuple.Size = 32);
+  CheckTrue(te1.Size = SizeOf(TVector));
+  CheckTrue(te1.Offset = AlignTupleSize(1));
+  CheckTrue(te2.Size = SizeOf(string));
+  CheckTrue(te2.Offset = AlignTupleSize(1) + SizeOf(TVector));
+  CheckTrue(Tuple.Size = te2.Offset + AlignTupleSize(SizeOf(string)));
 end;
 
 {$EndRegion}
@@ -2762,8 +2906,29 @@ begin
 end;
 
 procedure TsgTupleTest._TupleOffset;
+var
+  Meta: TsgTupleMeta;
+  tuple: TsgTuple;
+  buf: array [0 .. 63] of Byte;
+  value: Integer;
+  i: Integer;
 begin
+  Meta.MakeTrio<Pointer, TVector, Integer>(nil, True);
+  CheckTrue(Meta.Count = 3);
+  for i := 0 to 2 do
+    CheckTrue(Meta.Get(i).Offset mod SizeOf(Pointer) = 0);
+  CheckTrue(Meta.Get(0).Offset = 0);
+  CheckTrue(Meta.Get(1).Offset = SizeOf(Pointer));
+  CheckTrue(Meta.Get(2).Offset = SizeOf(Pointer) + SizeOf(TVector));
+  CheckTrue(Meta.Size = SizeOf(Pointer) + SizeOf(TVector) +
+    AlignTupleSize(SizeOf(Integer)));
 
+  FillChar(buf, SizeOf(buf), 0);
+  tuple.MakeTuple(@buf[0], Meta);
+  value := 20261125;
+  tuple.Get(2).Assign(@value);
+  CheckTrue(PInteger(@buf[Meta.Get(2).Offset])^ = value);
+  CheckTrue(buf[Meta.Get(2).Offset - 1] = 0);
 end;
 
 procedure TsgTupleTest._Assign;
@@ -2785,13 +2950,13 @@ begin
   te0 := Trio.Get(0);
   te1 := Trio.Get(1);
   te2 := Trio.Get(2);
-  CheckTrue(te0.Size = 4);
+  CheckTrue(te0.Size = SizeOf(Pointer));
   CheckTrue(te0.Offset = 0);
-  CheckTrue(te1.Size = 24);
-  CheckTrue(te1.Offset = 4);
-  CheckTrue(te2.Size = 4);
-  CheckTrue(te2.Offset = 28);
-  CheckTrue(Trio.Size = 32);
+  CheckTrue(te1.Size = SizeOf(TVector));
+  CheckTrue(te1.Offset = SizeOf(Pointer));
+  CheckTrue(te2.Size = SizeOf(Integer));
+  CheckTrue(te2.Offset = SizeOf(Pointer) + SizeOf(TVector));
+  CheckTrue(Trio.Size = SizeOf(Pointer) + SizeOf(TVector) + SizeOf(Integer));
   // get meta
 //  r := Trio.MakeTupleRegion([]);
 //  a.p := @Self;
@@ -2828,13 +2993,13 @@ begin
   te0 := meta.Get(0);
   te1 := meta.Get(1);
   te2 := meta.Get(2);
-  CheckTrue(te0.Size = 24);
+  CheckTrue(te0.Size = SizeOf(TVector));
   CheckTrue(te0.Offset = 0);
-  CheckTrue(te1.Size = 4);
-  CheckTrue(te1.Offset = 24);
-  CheckTrue(te2.Size = 4);
-  CheckTrue(te2.Offset = 28);
-  CheckTrue(meta.Size = 32);
+  CheckTrue(te1.Size = SizeOf(string));
+  CheckTrue(te1.Offset = SizeOf(TVector));
+  CheckTrue(te2.Size = SizeOf(Integer));
+  CheckTrue(te2.Offset = SizeOf(TVector) + SizeOf(string));
+  CheckTrue(meta.Size = SizeOf(TVector) + SizeOf(string) + SizeOf(Integer));
 
   // get meta
 //  rgn := meta.MakeTupleRegion;
@@ -2973,7 +3138,7 @@ begin
     a.e.tag := i;
     p := List.Add;
     p^ := a;
-    CheckTrue(List.Count = Cardinal(i));
+    CheckTrue(List.Count = i);
 
     p := List.Items[i - 1];
     CheckTrue(p.v = i);
@@ -3009,14 +3174,14 @@ begin
 
     p := List1.Add;
     p^ := a;
-    CheckTrue(List1.Count = Cardinal(i));
+    CheckTrue(List1.Count = i);
     p := List1.Items[i - 1];
     CheckTrue(p.v = i);
     CheckTrue(a.Equals(p^));
 
     p := List2.Add;
     p^ := a;
-    CheckTrue(List2.Count = Cardinal(i));
+    CheckTrue(List2.Count = i);
     p := List2.Items[i - 1];
     CheckTrue(p.v = i);
     CheckTrue(a.Equals(p^));
@@ -3038,29 +3203,13 @@ begin
     a.e.tag := i;
     p := List.Insert(0);
     p^ := a;
-    CheckTrue(List.Count = Cardinal(i));
+    CheckTrue(List.Count = i);
 
     p := List.Items[0];
     CheckTrue(p.v = i);
     CheckTrue(a.Equals(p^));
   end;
   List.Free;
-end;
-
-procedure TestTsgArray.TestRemove;
-begin
-end;
-
-procedure TestTsgArray.TestExchange;
-begin
-end;
-
-procedure TestTsgArray.TestSort;
-begin
-end;
-
-procedure TestTsgArray.TestReverse;
-begin
 end;
 
 {$EndRegion}
@@ -3179,8 +3328,13 @@ begin
 end;
 
 procedure TestTsgList.TestRemove;
+var
+  a: TTestRecord;
 begin
-  // todo:
+  CheckTrue(List.IsEmpty);
+  a.Init(1, 2);
+  CheckTrue(List.Remove(a) = -1);
+  CheckTrue(List.Count = 0);
 end;
 
 procedure TestTsgList.TestExchange;
@@ -4567,7 +4721,7 @@ end;
 
 function VectorHash(const Value: PByte): Cardinal;
 begin
-  Result := PVector(Value)^.Hash;
+  Result := Cardinal(PVector(Value)^.Hash);
 end;
 
 function VectorEquals(A, B: Pointer): Boolean;
@@ -4737,11 +4891,42 @@ begin
 end;
 
 procedure TsgHashMapTest.TestKeyIterator;
+var
+  it: TIter;
+  pair: THashMapPair;
+  key: TVector;
+  n: Integer;
 begin
+  CheckTrue(Map.Begins = Map.Ends); // empty table
+  GenPair(7, pair);
+  Map.Insert(pair);
+  n := 0;
+  it := Map.Begins;
+  while it <> Map.Ends do
+  begin
+    key := it.GetKey^;
+    CheckTrue(key.Equals(pair.Key));
+    it.Next;
+    Inc(n);
+  end;
+  CheckTrue(n = 1);
 end;
 
 procedure TsgHashMapTest.TestValuesIterator;
+var
+  it: TIter;
+  pair: THashMapPair;
+  value: Integer;
 begin
+  CheckTrue(Map.Begins = Map.Ends); // empty table
+  GenPair(7, pair);
+  Map.Insert(pair);
+  it := Map.Begins;
+  CheckTrue(it <> Map.Ends);
+  value := it.GetValue^;
+  CheckTrue(value = pair.Value);
+  it.Next;
+  CheckTrue(it = Map.Ends);
 end;
 
 {$EndRegion}
@@ -5001,13 +5186,6 @@ end;
 
 initialization
 
-  RegisterTest(TSplayTreeTest.Suite);
-  RegisterTest(TsgHasherTest.Suite);
-  RegisterTest(TsgHashMapTest.Suite);
-  RegisterTest(TsgRecordListTest.Suite);
-  RegisterTest(TsgMapTest.Suite);
-  RegisterTest(TsgSetTest.Suite);
-
   // Oz.SGL.HandleManager
   RegisterTest(TsgHandleManagerTest.Suite);
 
@@ -5027,6 +5205,12 @@ initialization
   RegisterTest(TsgForwardListTest.Suite);
   RegisterTest(TestTsgList.Suite);
   RegisterTest(TsgLinkedListTest.Suite);
+  RegisterTest(TSplayTreeTest.Suite);
+  RegisterTest(TsgHasherTest.Suite);
+  RegisterTest(TsgHashMapTest.Suite);
+  RegisterTest(TsgRecordListTest.Suite);
+  RegisterTest(TsgMapTest.Suite);
+  RegisterTest(TsgSetTest.Suite);
 
 end.
 

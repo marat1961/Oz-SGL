@@ -21,7 +21,7 @@ interface
 {$Region 'Uses'}
 
 uses
-  System.SysUtils, System.Math;
+  System.SysUtils, System.Math, Oz.SGL.Heap;
 
 {$EndRegion}
 
@@ -217,20 +217,18 @@ var
   idx: Integer;
   n: PNode;
 begin
-{$IFDEF DEBUG}
-  Assert(FCount < GuardNode - 1);
-{$ENDIF}
+  if FCount >= GuardNode - 1 then
+    raise EsgError.Create(EsgError.CapacityError);
   idx := FAvail;
-{$IFDEF DEBUG}
-  Assert(idx < GuardNode);
-{$ENDIF}
-  n := MoveNode(idx, FAvail, FUsed);
+  if idx >= GuardNode then
+    raise EsgError.Create(EsgError.CapacityError);
+  n := @FNodes[idx];
+  if n.active then
+    raise EsgError.Create(EsgError.InvalidParameters);
+  MoveNode(idx, FAvail, FUsed);
   n.counter := n.counter + 1;
   if n.counter = 0 then
     n.counter := 1;
-{$IFDEF DEBUG}
-  Assert(not n.active);
-{$ENDIF}
   n.active := True;
   n.ptr := ptr;
   Inc(FCount);
@@ -241,11 +239,11 @@ procedure TsgHandleManager.Update(handle: hCollection; ptr: Pointer);
 var
   n: PNode;
 begin
+  if handle.Index >= GuardNode then
+    raise EsgError.Create(EsgError.InvalidParameters);
   n := @FNodes[handle.Index];
-{$IFDEF DEBUG}
-  Assert(n.active);
-  Assert(n.counter = handle.counter);
-{$ENDIF}
+  if (not n.active) or (n.counter <> handle.counter) then
+    raise EsgError.Create(EsgError.InvalidParameters);
   n.ptr := ptr;
 end;
 
@@ -253,11 +251,12 @@ procedure TsgHandleManager.Remove(handle: hCollection);
 var
   n: PNode;
 begin
-  n := MoveNode(handle.Index, FUsed, FAvail);
-{$IFDEF DEBUG}
-  Assert(n.active);
-  Assert(n.counter = handle.counter);
-{$ENDIF}
+  if handle.Index >= GuardNode then
+    raise EsgError.Create(EsgError.InvalidParameters);
+  n := @FNodes[handle.Index];
+  if (not n.active) or (n.counter <> handle.counter) then
+    raise EsgError.Create(EsgError.InvalidParameters);
+  MoveNode(handle.Index, FUsed, FAvail);
   n.active := False;
   Dec(FCount);
 end;

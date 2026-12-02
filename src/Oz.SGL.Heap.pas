@@ -19,9 +19,10 @@ unit Oz.SGL.Heap;
 interface
 
 uses
-  System.SysUtils, System.Math;
+  System.SysUtils, System.Math, System.SyncObjs;
 
 {$T+}
+{$POINTERMATH Off}
 
 {$Region 'Forward declarations'}
 
@@ -73,26 +74,28 @@ type
   PsgFreeBlock = ^TsgFreeBlock;
   TsgFreeBlock = record
     Next: PsgFreeBlock;
-    Size: Cardinal;
+    Size: NativeUInt;
   end;
 
-  TsgMemoryManager = record
+  TsgMemoryManager = packed record
   const
-    MinSize = sizeof(Pointer) * 2;
+    MinSize = sizeof(TsgFreeBlock);
   var
     Avail: PsgFreeBlock;
     Heap: Pointer;
     TopMemory: Pointer;
   public
-    procedure Init(Heap: Pointer; HeapSize: Cardinal);
+    // Round the requested size up to the allocation unit
+    class function BlockSize(Size: NativeUInt): NativeUInt; static;
+    procedure Init(Heap: Pointer; HeapSize: NativeUInt);
     // Allocate memory and return a pointer (nil for not enough memory)
-    function Alloc(Size: Cardinal): Pointer;
+    function Alloc(Size: NativeUInt): Pointer;
     // Return memory to heap
-    procedure FreeMem(Ptr: Pointer; Size: Cardinal);
+    procedure FreeMem(Ptr: Pointer; Size: NativeUInt);
     // Return memory to the heap with parameter validation
-    procedure Dealloc(Ptr: Pointer; Size: Cardinal);
+    procedure Dealloc(Ptr: Pointer; Size: NativeUInt);
     // Reallocate memory
-    function Realloc(Ptr: Pointer; OldSize, Size: Cardinal): Pointer;
+    function Realloc(Ptr: Pointer; OldSize, Size: NativeUInt): Pointer;
   end;
 
 {$EndRegion}
@@ -157,10 +160,11 @@ type
   TFreeItem = procedure(meta: PsgItemMeta; p: Pointer);
   TAssignProc = procedure(meta: PsgItemMeta; Dest, Value: Pointer);
 
+  TItemSize = 0..Integer.MaxValue;
   TsgItemMeta = record
   var
     TypeInfo: Pointer;
-    ItemSize: Cardinal;
+    ItemSize: TItemSize;
     h: hMeta;
     OnFree: TFreeProc;
     FreeItem: TFreeItem;
@@ -192,7 +196,7 @@ type
   TsgMeta = record
   private
     TypeInfo: Pointer;
-    ItemSize: Cardinal;
+    ItemSize: Integer;
     h: hMeta;
     FreeItem: TFreeItem;
     AssignItem: TAssignProc;
@@ -218,34 +222,35 @@ type
     Next: PMemSegment;  // Next segment
     TopMem: PByte;      // Reference to top memory
     FreePtr: PByte;     // Reference to free memory
-    procedure CheckPointer(Ptr: Pointer; Size: Cardinal);
-    procedure Init(HeapSize: Cardinal);
+    procedure CheckPointer(Ptr: Pointer);
+    procedure Init(HeapSize: NativeUInt);
   public
-    class procedure NewSegment(var s: PMemSegment; HeapSize: Cardinal); static;
-    class procedure IncreaseHeapSize(var s: PMemSegment; NewHeapSize: Cardinal); static;
+    class procedure NewSegment(var s: PMemSegment; HeapSize: NativeUInt); static;
+    class procedure IncreaseHeapSize(var s: PMemSegment; NewHeapSize: NativeUInt); static;
     // Allocate a piece of memory of the specified size
-    function Occupy(Size: Cardinal): Pointer;
+    function Occupy(Size: NativeUInt): Pointer;
     // Return a reference to the beginning of the heap
     function GetHeapRef: PByte; inline;
     // Return the size of free memory
-    function GetFreeSize: Cardinal; inline;
+    function GetFreeSize: NativeUInt; inline;
     // Return the size of the memory segment
-    function GetHeapSize: Cardinal; inline;
+    function GetHeapSize: NativeUInt; inline;
     // Return the occupied size:
-    function GetOccupiedSize: Cardinal; inline;
+    function GetOccupiedSize: NativeUInt; inline;
   end;
 
 {$EndRegion}
 
 {$Region 'TMemoryRegion: Typed memory region'}
 
+  TBlockSize = 0..Integer.MaxValue;
   PMemoryRegion = ^TMemoryRegion;
   TMemoryRegion = record
   type
     TSwapProc = procedure(A, B: Pointer) of object;
   private
     Heap: PMemSegment;
-    BlockSize: Cardinal;
+    BlockSize: TBlockSize;
     FCapacity: Integer;
     FCount: Integer;
     FMeta: TsgItemMeta;
@@ -262,7 +267,7 @@ type
     function GetMeta: PsgItemMeta;
   public
     // Segmented region provides immutable pointer addresses
-    procedure Init(Meta: PsgItemMeta; BlockSize: Cardinal);
+    procedure Init(Meta: PsgItemMeta; BlockSize: TBlockSize);
     // Free the region
     procedure Free;
     // Erases all elements from the memory region.
@@ -272,15 +277,15 @@ type
     // Increase capacity and allocate
     function IncreaseAndAlloc(NewCount: Integer): Pointer;
     // Allocate memory of a specified size and return its pointer
-    function Alloc(Size: Cardinal): Pointer;
+    function Alloc(Size: Integer): Pointer;
     // Get a pointer to an element of an array of the specified type
-    function GetItemPtr(Index: Cardinal): Pointer; inline;
+    function GetItemPtr(Index: Integer): Pointer; inline;
     // Return a temporary variable
     function GetTemporary: Pointer;
     // propeties
     property Meta: PsgItemMeta read GetMeta;
     property Capacity: Integer read FCapacity;
-    property ItemSize: Cardinal read FMeta.ItemSize;
+    property ItemSize: TItemSize read FMeta.ItemSize;
     // item methods
     property FreeItem: TFreeItem read FMeta.FreeItem;
     property AssignItem: TAssignProc read FMeta.AssignItem;
@@ -318,7 +323,7 @@ type
     // Get a pointer to items
     function GetItems: PByte; inline;
     // Get a pointer to an element of an array of the specified type
-    function GetItemPtr(Index: Cardinal): Pointer;
+    function GetItemPtr(Index: Integer): Pointer;
     // Increment pointer to an element
     function NextItem(Item: Pointer): Pointer;
     // Copy items from region
@@ -332,7 +337,7 @@ type
     property Meta: PsgItemMeta read GetMeta;
     property Capacity: Integer read FRegion.FCapacity;
     property Count: Integer read FRegion.FCount write SetCount;
-    property ItemSize: Cardinal read FRegion.FMeta.ItemSize;
+    property ItemSize: TItemSize read FRegion.FMeta.ItemSize;
   end;
 
 {$EndRegion}
@@ -358,7 +363,7 @@ type
     // Assign
     procedure AssignItem(Dest, Src: Pointer);
     // Get a pointer to an element of an array of the specified type
-    function GetItemPtr(Index: Cardinal): Pointer;
+    function GetItemPtr(Index: Integer): Pointer;
     // Propeties
     property Region: PMemoryRegion read GetRegion;
     // metadata
@@ -368,7 +373,7 @@ type
     // number of elements
     property Count: Integer read GetCount;
     // item size
-    property ItemSize: Cardinal read FRegion.FMeta.ItemSize;
+    property ItemSize: TItemSize read FRegion.FMeta.ItemSize;
   end;
 
 {$EndRegion}
@@ -806,6 +811,7 @@ end;
 
 procedure TsgMeta.Init<T>(FreeItem: TFreeItem);
 begin
+  InitMethods;
 end;
 
 procedure TsgMeta.InitMethods;
@@ -838,14 +844,14 @@ end;
 
 {$Region 'TMemSegment'}
 
-class procedure TMemSegment.NewSegment(var s: PMemSegment; HeapSize: Cardinal);
+class procedure TMemSegment.NewSegment(var s: PMemSegment; HeapSize: NativeUInt);
 begin
   // Create a new memory segment
   GetMem(s, HeapSize);
   s.Init(HeapSize);
 end;
 
-class procedure TMemSegment.IncreaseHeapSize(var s: PMemSegment; NewHeapSize: Cardinal);
+class procedure TMemSegment.IncreaseHeapSize(var s: PMemSegment; NewHeapSize: NativeUInt);
 var
   Offset: NativeUInt;
 begin
@@ -858,7 +864,7 @@ begin
   FillChar(s.FreePtr^, s.GetFreeSize, 0);
 end;
 
-procedure TMemSegment.Init(HeapSize: Cardinal);
+procedure TMemSegment.Init(HeapSize: NativeUInt);
 begin
   Next := nil;
   FreePtr := PByte(@Self) + sizeof(TMemSegment);
@@ -866,7 +872,7 @@ begin
   FillChar(FreePtr^, GetFreeSize, 0);
 end;
 
-function TMemSegment.Occupy(Size: Cardinal): Pointer;
+function TMemSegment.Occupy(Size: NativeUInt): Pointer;
 var
   p: PByte;
 begin
@@ -877,11 +883,11 @@ begin
   Result := FreePtr;
   FreePtr := p;
 {$IFDEF DEBUG}
-  CheckPointer(Result, Size);
+  CheckPointer(Result);
 {$ENDIF}
 end;
 
-procedure TMemSegment.CheckPointer(Ptr: Pointer; Size: Cardinal);
+procedure TMemSegment.CheckPointer(Ptr: Pointer);
 var
   lo: NativeUInt;
 begin
@@ -889,7 +895,7 @@ begin
   Check(InRange(NativeUInt(Ptr), lo, NativeUInt(TopMem)));
 end;
 
-function TMemSegment.GetFreeSize: Cardinal;
+function TMemSegment.GetFreeSize: NativeUInt;
 begin
 {$IFDEF DEBUG}
   Assert(NativeUInt(TopMem) >= NativeUInt(FreePtr));
@@ -902,7 +908,7 @@ begin
   Result := PByte(@Self) + sizeof(TMemSegment);
 end;
 
-function TMemSegment.GetHeapSize: Cardinal;
+function TMemSegment.GetHeapSize: NativeUInt;
 begin
 {$IFDEF DEBUG}
   Assert(NativeUInt(TopMem) >= NativeUInt(@Self));
@@ -910,7 +916,7 @@ begin
   Result := TopMem - PByte(@Self);
 end;
 
-function TMemSegment.GetOccupiedSize: Cardinal;
+function TMemSegment.GetOccupiedSize: NativeUInt;
 begin
 {$IFDEF DEBUG}
   Assert(NativeUInt(FreePtr) >= NativeUInt(GetHeapRef));
@@ -922,7 +928,7 @@ end;
 
 {$Region 'TMemoryRegion'}
 
-procedure TMemoryRegion.Init(Meta: PsgItemMeta; BlockSize: Cardinal);
+procedure TMemoryRegion.Init(Meta: PsgItemMeta; BlockSize: TBlockSize);
 begin
   FillChar(Self, sizeof(TMemoryRegion), 0);
   Self.FMeta := Meta^;
@@ -989,9 +995,9 @@ begin
   begin
     FreeItem(@FMeta, Ptr);
     a := NativeUInt(Ptr);
-    Ptr := Pointer(NativeUInt(Ptr) + FMeta.ItemSize);
+    Ptr := Pointer(NativeUInt(Ptr) + NativeUInt(FMeta.ItemSize));
     b := NativeUInt(Ptr);
-    Check(a + FMeta.ItemSize = b);
+    Check(a + NativeUInt(FMeta.ItemSize) = b);
     Dec(N);
   end;
 end;
@@ -1054,7 +1060,7 @@ begin
   until Result >= NewCount;
 end;
 
-function TMemoryRegion.Alloc(Size: Cardinal): Pointer;
+function TMemoryRegion.Alloc(Size: Integer): Pointer;
 begin
 {$IFDEF DEBUG}
   Check(Valid and (Size mod FMeta.ItemSize = 0));
@@ -1066,7 +1072,7 @@ begin
     OutOfMemoryError;
 end;
 
-function TMemoryRegion.GetItemPtr(Index: Cardinal): Pointer;
+function TMemoryRegion.GetItemPtr(Index: Integer): Pointer;
 begin
   Result := Heap.GetHeapRef + Index * FMeta.ItemSize;
 end;
@@ -1220,7 +1226,7 @@ begin
   Result := FRegion.Heap.GetHeapRef;
 end;
 
-function TUnbrokenRegion.GetItemPtr(Index: Cardinal): Pointer;
+function TUnbrokenRegion.GetItemPtr(Index: Integer): Pointer;
 begin
   CheckIndex(Index, FRegion.FCount);
   Result := FRegion.GetItemPtr(Index);
@@ -1289,9 +1295,9 @@ begin
 
 end;
 
-function TSegmentedRegion.GetItemPtr(Index: Cardinal): Pointer;
+function TSegmentedRegion.GetItemPtr(Index: Integer): Pointer;
 var
-  n: Cardinal;
+  n: Integer;
   s: PMemSegment;
 begin
   s := FRegion.Heap;
@@ -1420,153 +1426,198 @@ end;
 
 {$Region 'TsgMemoryManager'}
 
-procedure TsgMemoryManager.Init(Heap: Pointer; HeapSize: Cardinal);
+class function TsgMemoryManager.BlockSize(Size: NativeUInt): NativeUInt;
+begin
+  Size := (Size + MinSize - 1) and not NativeUInt(MinSize - 1);
+  if Size < MinSize then
+    Size := MinSize;
+  Result := Size;
+end;
+
+procedure TsgMemoryManager.Init(Heap: Pointer; HeapSize: NativeUInt);
 begin
   if Heap = nil then
     raise EsgError.Create(EsgError.InvalidParameters);
   Avail := Heap;
-  Avail^.Next := nil;
+  Avail.Next := nil;
   HeapSize := (HeapSize + 3) and not 3;
-  Avail^.Size := HeapSize;
+  Avail.Size := HeapSize;
   Self.Heap := Heap;
   TopMemory := Pointer(NativeUInt(Heap) + HeapSize);
+{$IFDEF DEBUG}
+  var p := PsgFreeBlock(Heap);
+  Assert(p.Next = nil);
+  Assert(p.Size = HeapSize);
+  var a := PsgFreeBlock(@Avail);
+  var b := a.Next;
+  Assert(b = p);
+  Assert(b.Size = HeapSize);
+{$ENDIF}
 end;
 
-function TsgMemoryManager.Alloc(Size: Cardinal): Pointer;
+function TsgMemoryManager.Alloc(Size: NativeUInt): Pointer;
 var
   p, q: PsgFreeBlock;
+  sz: NativeUInt;
 begin
 {$IFDEF DEBUG}
   Assert(Avail <> nil);
 {$ENDIF}
-  // Align block size to 4 bytes.
-  Size := (Size + 3) and not 3;
   if Size = 0 then
     raise EsgError.Create(EsgError.InvalidSize);
+  Size := BlockSize(Size);
   p := PsgFreeBlock(@Avail);
   repeat
-    q := p^.Next;
+    q := p.Next;
     if q = nil then exit(nil);
-    if Size = q.Size then
+    if Size > q.Size then
     begin
-      p^.Next := q^.Next;
+      p := q;
+      continue;
+    end;
+    // An exact match, or the remainder is too small for a free-block header:
+    // give the whole block away.
+    if (Size = q.Size) or (q.Size - Size < MinSize) then
+    begin
+      p.Next := q.Next;
       exit(q);
     end;
-    if Size < q.Size then
-    begin
-      p^.Next := PsgFreeBlock(PByte(p^.Next) + Size);
-      p := p^.Next;
-      p^.Next := q^.Next;
-      p^.Size := q^.Size - Size;
-      exit(q);
-    end;
-    p := q;
+    // Split the block: [q, q + Size) is returned, the rest stays free.
+    Result := q;
+    sz := q.Size - Size;
+    p.Next := PsgFreeBlock(PByte(q) + Size);
+    p := p.Next;
+    p.Next := q.Next;
+    p.Size := sz;
+    exit;
   until False;
 end;
 
 function TsgMemoryManager.Realloc(Ptr: Pointer;
-  OldSize, Size: Cardinal): Pointer;
+  OldSize, Size: NativeUInt): Pointer;
 var
-  delta: Cardinal;
-  p, q, r, n: PsgFreeBlock;
+  OldBlock, NewBlock, delta: NativeUInt;
+  p, q, n: PsgFreeBlock;
 begin
-  OldSize := (OldSize + 3) and not 3;
-  Size := (Size + 3) and not 3;
-  if (OldSize >= Size) or (Size mod MinSize <> 0) then
+  OldBlock := BlockSize(OldSize);
+  NewBlock := BlockSize(Size);
+  if OldBlock >= NewBlock then
     raise EsgError.Create(EsgError.InvalidSize);
-  n := nil;
-  // look for a block with the address Ptr + OldSize in the free memory list
-  r := PsgFreeBlock(NativeUInt(Ptr) + OldSize);
+  delta := NewBlock - OldBlock;
   p := PsgFreeBlock(@Avail);
+  n := nil;
+  // Try to grow in place: the free block must start right after the old one.
   repeat
-    q := p^.Next;
+    q := p.Next;
     if q = nil then
+      break;
+    if NativeUInt(q) = NativeUInt(Ptr) + OldBlock then
     begin
-      // If we were unable to increase the transferred block of memory,
-      // then we take a new block of memory
-      if n <> nil then
+      if q.Size >= delta then
       begin
-        q := n.Next;
-        if Size = q.Size then
-          n^.Next := q^.Next
-        else if Size < q.Size then
+        if q.Size = delta then
+          p.Next := q.Next
+        else if q.Size - delta >= MinSize then
         begin
-          n^.Next := PsgFreeBlock(PByte(n^.Next) + Size);
-          n := n^.Next;
-          n^.Next := q^.Next;
-          n^.Size := q^.Size - Size;
-        end;
-        // and copy the values into it and delete the old block
-        Move(Ptr^, q^, OldSize);
-        FreeMem(Ptr, OldSize);
+          // Leave a free tail after the grown block.
+          p.Next := PsgFreeBlock(PByte(q) + delta);
+          p := p.Next;
+          p.Next := q.Next;
+          p.Size := q.Size - delta;
+        end
+        else
+          // The remainder is too small for a header: take the whole block.
+          p.Next := q.Next;
+        FillChar(PByte(Ptr)[OldSize], Size - OldSize, 0);
+        exit(Ptr);
       end;
-      Result := q;
-      exit;
+      // The adjacent block is too small: fall back to relocation.
     end;
-    if q = r then
-    begin
-      // is there the desired piece of memory
-      delta := Size - OldSize;
-      if delta = q.Size then
-      begin
-        Result := Ptr;
-        p^.Next := q^.Next;
-        break;
-      end;
-      if delta < q.Size then
-      begin
-        Result := Ptr;
-        p^.Next := PsgFreeBlock(PByte(p^.Next) + delta);
-        p := p^.Next;
-        p^.Next := q^.Next;
-        p^.Size := q^.Size - delta;
-        break;
-      end;
-    end
-    // If it is a suitable block, remember the pointer preceding it.
-    else if (n = nil) and (Size <= q.Size) then
+    // Remember the first free block big enough for a relocation.
+    if (n = nil) and (q.Size >= NewBlock) then
       n := p;
     p := q;
   until False;
-  FillChar(r^, delta, 0);
+  // Could not grow in place: allocate a new block and copy the data.
+  if n = nil then
+    exit(nil);
+  q := n.Next;
+  if q.Size - NewBlock >= MinSize then
+  begin
+    n.Next := PsgFreeBlock(PByte(q) + NewBlock);
+    n := n.Next;
+    n.Next := q.Next;
+    n.Size := q.Size - NewBlock;
+  end
+  else
+    n.Next := q.Next;
+  Move(Ptr^, q^, OldSize);
+  FreeMem(Ptr, OldSize);
+  FillChar(PByte(q)[OldSize], Size - OldSize, 0);
+  Result := q;
 end;
 
-procedure TsgMemoryManager.FreeMem(Ptr: Pointer; Size: Cardinal);
+procedure TsgMemoryManager.FreeMem(Ptr: Pointer; Size: NativeUInt);
 var
-  q, p, x: PsgFreeBlock;
-begin
-  p := Ptr;
-  // Align block size to 4 bytes.
-  p^.Size := (Size + 3) and not 3;
-  q := PsgFreeBlock(@Avail);
-  repeat
-    x := q^.Next;
-    if (x = nil) or (NativeUInt(p) <= NativeUInt(x)) then
+  p, q, r: PsgFreeBlock;
+
+  // Merge curr with the free block that follows it in memory.
+  procedure CheckTop(prev, curr: PsgFreeBlock);
+  var
+    r: PsgFreeBlock;
+    a, b: NativeUInt;
+  begin
+    Assert(prev.Next = curr);
+    r := curr.Next;
+    a := NativeUInt(PByte(curr) + curr.Size);
+    b := NativeUInt(r);
+    if (r <> nil) and (a = b) then
     begin
-      p^.Next := x;
+      // Merge two blocks into one.
+      curr.Next := r.Next;
+      Inc(curr.Size, r.Size);
+    end;
+  end;
+
+  // Merge curr with the free block that precedes it in memory.
+  procedure CheckBottom(prev, curr: PsgFreeBlock);
+  var
+    a, b: NativeUInt;
+  begin
+    Assert(prev.Next = curr);
+    a := NativeUInt(PByte(prev) + prev.Size); // end of the previous block
+    b := NativeUInt(curr);                    // start of the freed block
+    if a = b then
+    begin
+      // Merge two blocks into one.
+      prev.Next := curr.Next;
+      Inc(prev.Size, curr.Size);
+    end;
+  end;
+
+begin
+  if Size = 0 then
+    raise EsgError.Create(EsgError.InvalidSize);
+  q := Ptr;
+  p := PsgFreeBlock(@Avail);
+  repeat
+    r := p.Next;
+    if (r = nil) or (NativeUInt(q) <= NativeUInt(r)) then
+    begin
+      // Insert into the address-ordered list of free blocks.
+      q.Size := BlockSize(Size);
+      q.Next := r;
+      p.Next := q;
       break;
     end;
-    q := q^.Next;
+    p := r;
   until False;
-  q^.Next := p;
-  // Merge two blocks into one.
-  x := p^.Next;
-  if p^.Size + NativeUInt(p) = NativeUInt(x) then
-  begin
-    p^.Next := x^.Next;
-    Inc(p^.Size, x^.Size);
-  end;
-  p := q;
-  // Merge two blocks into one.
-  x := p^.Next;
-  if p^.Size + NativeUInt(p) = NativeUInt(x) then
-  begin
-    p^.Next := x^.Next;
-    Inc(p^.Size, x^.Size);
-  end;
+  CheckTop(p, q);
+  if p <> PsgFreeBlock(@Avail) then
+    CheckBottom(p, q);
 end;
 
-procedure TsgMemoryManager.Dealloc(Ptr: Pointer; Size: Cardinal);
+procedure TsgMemoryManager.Dealloc(Ptr: Pointer; Size: NativeUInt);
 begin
   if (Ptr = nil) or
      (NativeUInt(Ptr) < NativeUInt(Heap)) or
