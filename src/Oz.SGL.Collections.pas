@@ -70,11 +70,25 @@ type
     function GetItem(Index: Integer): PByte; inline;
   end;
 
+  TSlotArray = record
+  private
+    FRegion: TMemoryRegion;
+    FCount: Integer;
+  public
+    procedure Init(Arena: PArena; Meta: PsgItemMeta; Capacity: Integer);
+    procedure Free;
+    function Add: PByte;
+    function Insert(Index: Integer): PByte;
+    function GetItem(Index: Integer): PByte;
+    procedure SetCount(NewCount: Integer);
+    property Count: Integer read FCount;
+  end;
+
   TsgArray<T> = record
   type
     PItem = ^T;
   private
-    FList: TsgArrayHelper;
+    FList: TSlotArray;
     function GetItem(Index: Integer): PItem; inline;
     procedure SetCount(NewCount: Integer); inline;
   public
@@ -1395,6 +1409,55 @@ begin
   Result := FDesc.Items + FRegion.ItemSize * Index;
 end;
 
+procedure TSlotArray.Init(Arena: PArena; Meta: PsgItemMeta; Capacity: Integer);
+begin
+  // Arena is accepted now and wired in Task 6; TMemoryRegion uses the default arena.
+  FRegion.Init(Meta, Capacity);
+  if Capacity > 0 then
+    FRegion.IncreaseCapacity(Capacity);
+  FCount := 0;
+end;
+
+procedure TSlotArray.Free;
+begin
+  FRegion.Free;
+  FCount := 0;
+end;
+
+function TSlotArray.Add: PByte;
+begin
+  while FCount >= FRegion.Capacity do
+    FRegion.IncreaseCapacity(FCount + 1);
+  Result := FRegion.GetItemPtr(FCount);
+  if Result = nil then
+    raise EsgError.Create(EsgError.NotEnoughMemory);
+  FRegion.OccupyIndex(FCount);
+  Inc(FCount);
+end;
+
+function TSlotArray.Insert(Index: Integer): PByte;
+var
+  i: Integer;
+begin
+  Add;
+  for i := FCount - 1 downto Index + 1 do
+    FRegion.AssignItem(FRegion.Meta, FRegion.GetItemPtr(i), FRegion.GetItemPtr(i - 1));
+  Result := FRegion.GetItemPtr(Index);
+end;
+
+function TSlotArray.GetItem(Index: Integer): PByte;
+begin
+  Result := FRegion.GetItemPtr(Index);
+end;
+
+procedure TSlotArray.SetCount(NewCount: Integer);
+begin
+  while FCount < NewCount do
+    Add;
+  if NewCount < FCount then
+    FCount := NewCount;
+end;
+
 {$EndRegion}
 
 {$Region 'TsgArray<T>: Generic Array'}
@@ -1402,7 +1465,7 @@ end;
 procedure TsgArray<T>.Init(Region: PSharedRegion; Capacity: Integer);
 begin
   Check(Region.Meta.TypeInfo = System.TypeInfo(T));
-  FList.Init(Region, Capacity);
+  FList.Init(nil, Region.Meta, Capacity);
 end;
 
 procedure TsgArray<T>.Free;
@@ -1853,22 +1916,23 @@ var
   ItemSize: Integer;
   DTemp: PByte;
   PTemp: PByte;
-  Items: Pointer;
+  p1, p2: Pointer;
   STemp: array [0..255] of Byte;
 begin
   ItemSize := FRegion.Meta.ItemSize;
   DTemp := nil;
   PTemp := @STemp[0];
-  Items := FRegion.GetItemPtr(0);
+  p1 := FRegion.GetItemPtr(Index1);
+  p2 := FRegion.GetItemPtr(Index2);
   try
     if ItemSize > sizeof(STemp) then
     begin
       GetMem(DTemp, ItemSize);
       PTemp := DTemp;
     end;
-    Move(PByte(Items)[Index1 * ItemSize], PTemp[0], ItemSize);
-    Move(PByte(Items)[Index2 * ItemSize], PByte(Items)[Index1 * ItemSize], ItemSize);
-    Move(PTemp[0], PByte(Items)[Index2 * ItemSize], ItemSize);
+    Move(PByte(p1)^, PTemp[0], ItemSize);
+    Move(PByte(p2)^, PByte(p1)^, ItemSize);
+    Move(PTemp[0], PByte(p2)^, ItemSize);
   finally
     FreeMem(DTemp);
   end;
@@ -4476,7 +4540,7 @@ end;
 
 procedure TsgSystemContext.CreateArray<T>(Capacity: Integer; var Value: TsgArray<T>);
 begin
-  Value.FList := CreateArrayHelper(Capacity)^;
+  Value.FList.Init(nil, CreateMeta<T>, Capacity);
 end;
 
 {$EndRegion}

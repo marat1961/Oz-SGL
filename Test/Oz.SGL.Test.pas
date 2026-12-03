@@ -365,6 +365,7 @@ type
     procedure TestAdd;
     procedure TestDelete;
     procedure TestInsert;
+    procedure TestAppendAndIndexAcrossRuns;
   end;
 
 {$EndRegion}
@@ -3209,6 +3210,28 @@ begin
       CheckTrue(a.Equals(p^));
     end;
   end;
+  List.Free;
+end;
+
+procedure TestTsgArray.TestAppendAndIndexAcrossRuns;
+var
+  List: TsgArray<TTestRecord>;
+  first: Pointer;
+  p: PTestRecord;
+  i: Integer;
+begin
+  List.Init(@Region, 8);
+  p := List.Add;
+  p^.Init(0, 0);
+  first := Pointer(p);
+  for i := 1 to 599 do
+  begin
+    p := List.Add;
+    p^.Init(i, i);
+  end;
+  for i := 0 to 599 do
+    CheckTrue(List.Items[i]^.v = i);
+  CheckTrue(Pointer(List.Items[0]) = first);
   List.Free;
 end;
 

@@ -321,6 +321,8 @@ type
     function IncreaseCapacity(NewCount: Integer): Pointer;
     // Increase capacity and allocate
     function IncreaseAndAlloc(NewCount: Integer): Pointer;
+    // Mark a slot as occupied for managed-field finalisation
+    procedure OccupyIndex(Index: Integer);
     // Allocate memory of a specified size and return its pointer
     function Alloc(Size: Integer): Pointer;
     // Get a pointer to an element of an array of the specified type
@@ -991,6 +993,27 @@ begin
   GrowHeap(1);
 end;
 
+procedure TMemoryRegion.OccupyIndex(Index: Integer);
+var
+  i, n: Integer;
+  h: TRunHandle;
+  r: TRun;
+begin
+  n := Index;
+  for i := 0 to High(FRuns) do
+  begin
+    h := FRuns[i];
+    r := FArena.GetRun(h);
+    if n < r.Slots then
+    begin
+      if r.Occupied <= n then
+        FArena.SetOccupied(h, n + 1);
+      exit;
+    end;
+    Dec(n, r.Slots);
+  end;
+end;
+
 function TMemoryRegion.Grow(NewCount: Integer): Integer;
 begin
   Result := FCapacity;
@@ -1126,9 +1149,9 @@ begin
   for i := 0 to High(FRuns) do
   begin
     r := FArena.GetRun(FRuns[i]);
-    if n < r.Occupied then
+    if n < r.Slots then
       exit(PByte(NativeUInt(r.Base) + NativeUInt(n) * NativeUInt(FMeta.ItemSize)));
-    Dec(n, r.Occupied);
+    Dec(n, r.Slots);
   end;
   Result := nil;
 end;
