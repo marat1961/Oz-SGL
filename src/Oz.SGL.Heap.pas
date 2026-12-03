@@ -294,7 +294,8 @@ type
   type
     TSwapProc = procedure(A, B: Pointer) of object;
   private
-    Heap: PMemSegment;
+    FArena: PArena;
+    FRuns: array of TRunHandle;
     BlockSize: TBlockSize;
     FCapacity: Integer;
     FCount: Integer;
@@ -303,11 +304,10 @@ type
     // procedural types
     FSwapItems: TSwapProc;
     FCompareItems: TCompareProc;
+    function AllocSlots(N: Integer): Pointer;
     procedure GrowHeap(NewCount: Integer);
     function Grow(NewCount: Integer): Integer;
-    function GetOccupiedCount(p: PMemSegment): Integer;
-    procedure FreeHeap(var Heap: PMemSegment);
-    procedure FreeItems(p: PMemSegment);
+    procedure FreeItems;
     function Valid: Boolean; inline;
     function GetMeta: PsgItemMeta;
   public
@@ -325,6 +325,9 @@ type
     function Alloc(Size: Integer): Pointer;
     // Get a pointer to an element of an array of the specified type
     function GetItemPtr(Index: Integer): Pointer; inline;
+    // Raw pointer to the first run; valid only while there is one run
+    function GetItems: PByte;
+    function RunCount: Integer;
     // Return a temporary variable
     function GetTemporary: Pointer;
     // propeties
@@ -375,6 +378,7 @@ type
     procedure CopyFrom(const Region: PUnbrokenRegion; Index, Cnt: Integer);
     // Assign element
     procedure AssignItem(Dest, Src: Pointer);
+    function RunCount: Integer;
     // Exchange elements
     procedure Exchange(Index1, Index2: Integer);
     // Propeties
@@ -525,6 +529,10 @@ procedure FatalError(const Msg: string);
 {$EndRegion}
 
 implementation
+
+var
+  GArenaPool: TSegmentPool;
+  GArena: TArena;
 
 type
   PBytes = ^TBytes;
@@ -978,9 +986,80 @@ begin
   FillChar(Self, sizeof(TMemoryRegion), 0);
   Self.FMeta := Meta^;
   Self.BlockSize := BlockSize;
-  Self.FCapacity := 0;
-  Self.FCount := 0;
-  Self.Heap := nil;
+  FArena := @GArena;
+  SetLength(FRuns, 0);
+  GrowHeap(1);
+end;
+
+function TMemoryRegion.Grow(NewCount: Integer): Integer;
+begin
+  Result := FCapacity;
+  repeat
+    if Result > 64 then
+      Result := (Result * 3) div 2
+    else
+      Result := Result + 16;
+    if Result < 0 then
+      OutOfMemoryError;
+  until Result >= NewCount;
+end;
+
+procedure TMemoryRegion.GrowHeap(NewCount: Integer);
+var
+  h: TRunHandle;
+  slots: Integer;
+begin
+  if NewCount <= FCapacity then exit;
+  slots := Grow(NewCount);
+  h := FArena.AllocRun(@FMeta, slots);
+  SetLength(FRuns, Length(FRuns) + 1);
+  FRuns[High(FRuns)] := h;
+  Inc(FCapacity, FArena.GetRun(h).Slots);
+end;
+
+function TMemoryRegion.AllocSlots(N: Integer): Pointer;
+var
+  h: TRunHandle;
+  r: TRun;
+  slots: Integer;
+begin
+  if N <= 0 then
+    raise EsgError.Create(EsgError.InvalidSize);
+  if Length(FRuns) = 0 then
+    GrowHeap(N);
+  h := FRuns[High(FRuns)];
+  r := FArena.GetRun(h);
+  if r.Occupied + N > r.Slots then
+  begin
+    slots := N;
+    if slots < FCapacity then
+      slots := FCapacity;
+    h := FArena.AllocRun(@FMeta, slots);
+    SetLength(FRuns, Length(FRuns) + 1);
+    FRuns[High(FRuns)] := h;
+    r := FArena.GetRun(h);
+  end;
+  Result := PByte(NativeUInt(r.Base) + NativeUInt(r.Occupied) * NativeUInt(FMeta.ItemSize));
+  FArena.SetOccupied(h, r.Occupied + N);
+  Inc(FCount, N);
+end;
+
+procedure TMemoryRegion.FreeItems;
+var
+  i, j: Integer;
+  r: TRun;
+  p: PByte;
+begin
+  for i := 0 to High(FRuns) do
+  begin
+    r := FArena.GetRun(FRuns[i]);
+    p := PByte(r.Base);
+    for j := 0 to r.Occupied - 1 do
+    begin
+      FreeItem(@FMeta, p);
+      p := PByte(NativeUInt(p) + NativeUInt(FMeta.ItemSize));
+    end;
+  end;
 end;
 
 procedure TMemoryRegion.Free;
@@ -990,20 +1069,21 @@ begin
     FreeMem(FTemporary);
     FTemporary := nil;
   end;
-  FreeHeap(Heap);
-  FCount := 0;
+  Clear;
+  SetLength(FRuns, 0);
+  FCapacity := 0;
 end;
 
 procedure TMemoryRegion.Clear;
+var
+  i: Integer;
 begin
   // Clear managed fields
   if Assigned(FreeItem) then
-    FreeItems(Heap);
-  // Clear the memory of all segments.
-  // Return to the heap memory of all segments except the first.
-  FreeHeap(Heap.Next);
-  // Determine the size of free memory
-  Heap.Init(Heap.GetHeapSize);
+    FreeItems;
+  // Runs stay allocated until the arena is reset; only their occupancy changes.
+  for i := 0 to High(FRuns) do
+    FArena.SetOccupied(FRuns[i], 0);
   FCount := 0;
 end;
 
@@ -1012,45 +1092,13 @@ begin
   Result := FMeta.h.Valid;
 end;
 
-procedure TMemoryRegion.FreeHeap(var Heap: PMemSegment);
-var
-  p, q: PMemSegment;
-begin
-  p := Heap;
-  while p <> nil do
-  begin
-    q := p.Next;
-    if Assigned(FreeItem) then
-      FreeItems(p);
-    FreeMem(p);
-    p := q;
-  end;
-  Heap := nil;
-end;
-
-procedure TMemoryRegion.FreeItems(p: PMemSegment);
-var
-  N: Integer;
-  Ptr: Pointer;
-  a, b: NativeUInt;
-begin
-  Ptr := p.GetHeapRef;
-  N := GetOccupiedCount(p);
-  while N > 0 do
-  begin
-    FreeItem(@FMeta, Ptr);
-    a := NativeUInt(Ptr);
-    Ptr := Pointer(NativeUInt(Ptr) + NativeUInt(FMeta.ItemSize));
-    b := NativeUInt(Ptr);
-    Check(a + NativeUInt(FMeta.ItemSize) = b);
-    Dec(N);
-  end;
-end;
-
 function TMemoryRegion.IncreaseCapacity(NewCount: Integer): Pointer;
 begin
   GrowHeap(NewCount);
-  Result := Heap.GetHeapRef;
+  if Length(FRuns) = 0 then
+    Result := nil
+  else
+    Result := FArena.GetRun(FRuns[0]).Base;
 end;
 
 function TMemoryRegion.IncreaseAndAlloc(NewCount: Integer): Pointer;
@@ -1063,63 +1111,41 @@ begin
   Alloc(Size);
 end;
 
-function TMemoryRegion.GetOccupiedCount(p: PMemSegment): Integer;
-begin
-  Result := p.GetOccupiedSize div FMeta.ItemSize;
-end;
-
-procedure TMemoryRegion.GrowHeap(NewCount: Integer);
-var
-  BlockCount, Size, NewHeapSize: Cardinal;
-  s: PMemSegment;
-begin
-  Size := Grow(NewCount) * Integer(FMeta.ItemSize);
-  BlockCount := (Size + sizeof(TMemoryRegion)) div BlockSize + 1;
-  NewHeapSize := BlockCount * BlockSize;
-  if Heap = nil then
-    // create a new segment
-    TMemSegment.NewSegment(Heap, NewHeapSize)
-  else if not FMeta.h.Segmented then
-    // increase the size of the memory segment
-    TMemSegment.IncreaseHeapSize(Heap, NewHeapSize)
-  else
-  begin
-    // create a new segment and place it at the beginning of the list
-    TMemSegment.NewSegment(s, NewHeapSize);
-    s.Next := Heap;
-    Heap := s;
-  end;
-  FCapacity := (Heap.GetHeapSize - sizeof(TMemSegment)) div FMeta.ItemSize;
-end;
-
-function TMemoryRegion.Grow(NewCount: Integer): Integer;
-begin
-  Result := Capacity;
-  repeat
-    if Result > 64 then
-      Result := (Result * 3) div 2
-    else
-      Result := Result + 16;
-    if Result < 0 then
-      OutOfMemoryError;
-  until Result >= NewCount;
-end;
-
 function TMemoryRegion.Alloc(Size: Integer): Pointer;
 begin
-{$IFDEF DEBUG}
   Check(Valid and (Size mod FMeta.ItemSize = 0));
-{$ENDIF}
-  if (Heap = nil) or (Heap.GetFreeSize < Size) then
-    GrowHeap(Size div FMeta.ItemSize + 1);
-  Result := Heap.Occupy(Size);
-  if Result = nil then
-    OutOfMemoryError;
+  Result := AllocSlots(Size div FMeta.ItemSize);
 end;
 
 function TMemoryRegion.GetItemPtr(Index: Integer): Pointer;
+var
+  i, n: Integer;
+  r: TRun;
 begin
-  Result := Heap.GetHeapRef + Index * FMeta.ItemSize;
+  n := Index;
+  for i := 0 to High(FRuns) do
+  begin
+    r := FArena.GetRun(FRuns[i]);
+    if n < r.Occupied then
+      exit(PByte(NativeUInt(r.Base) + NativeUInt(n) * NativeUInt(FMeta.ItemSize)));
+    Dec(n, r.Occupied);
+  end;
+  Result := nil;
+end;
+
+function TMemoryRegion.RunCount: Integer;
+begin
+  Result := Length(FRuns);
+end;
+
+function TMemoryRegion.GetItems: PByte;
+begin
+  if Length(FRuns) > 1 then
+    raise EsgError.Create(EsgError.InvalidParameters);
+  if Length(FRuns) = 0 then
+    Result := nil
+  else
+    Result := PByte(FArena.GetRun(FRuns[0]).Base);
 end;
 
 function TMemoryRegion.GetMeta: PsgItemMeta;
@@ -1172,53 +1198,36 @@ end;
 
 procedure TUnbrokenRegion.SetCount(NewCount: Integer);
 begin
-  if NewCount <> FRegion.FCount then
-  begin
-    if Capacity <= NewCount then
-      FRegion.GrowHeap(NewCount);
+  while FRegion.FCount < NewCount do
+    FRegion.Alloc(ItemSize);
+  if NewCount < FRegion.FCount then
     FRegion.FCount := NewCount;
-  end;
 end;
 
 function TUnbrokenRegion.AddItem: PByte;
 begin
-  Inc(FRegion.FCount);
-  if Capacity <= FRegion.FCount then
-    FRegion.GrowHeap(FRegion.FCount);
-  Result := FRegion.Heap.Occupy(ItemSize);
+  Result := FRegion.Alloc(ItemSize);
 end;
 
 procedure TUnbrokenRegion.Insert(Index: Integer; const Value);
 var
-  MemSize: Integer;
-  Dest, Source: PByte;
+  i: Integer;
 begin
   CheckIndex(Index, Count + 1);
   AddItem;
-  Source := GetItems + Cardinal(Index) * ItemSize;
-  if Index <> Count - 1 then
-  begin
-    MemSize := Cardinal(Count - Index - 1) * ItemSize;
-    Dest := Source + ItemSize;
-    System.Move(Source^, Dest^, MemSize);
-  end;
-  FRegion.AssignItem(@FRegion.FMeta, Source, @Value);
+  for i := FRegion.FCount - 1 downto Index + 1 do
+    FRegion.AssignItem(@FRegion.FMeta, FRegion.GetItemPtr(i), FRegion.GetItemPtr(i - 1));
+  FRegion.AssignItem(@FRegion.FMeta, FRegion.GetItemPtr(Index), @Value);
 end;
 
 procedure TUnbrokenRegion.Delete(Index: Integer);
 var
-  MemSize: Integer;
-  Dest, Source: PByte;
+  i: Integer;
 begin
   CheckIndex(Index, FRegion.FCount);
+  for i := Index to FRegion.FCount - 2 do
+    FRegion.AssignItem(@FRegion.FMeta, FRegion.GetItemPtr(i), FRegion.GetItemPtr(i + 1));
   Dec(FRegion.FCount);
-  if Index < FRegion.FCount then
-  begin
-    MemSize := Cardinal(FRegion.FCount - Index) * ItemSize;
-    Dest := GetItems + Cardinal(Index) * ItemSize;
-    Source := Dest + ItemSize;
-    System.Move(Source^, Dest^, MemSize);
-  end;
 end;
 
 procedure TUnbrokenRegion.Exchange(Index1, Index2: Integer);
@@ -1226,22 +1235,23 @@ var
   ItemSize: Integer;
   DTemp: PByte;
   PTemp: PByte;
-  Items: Pointer;
-  STemp: array [0..255] of Byte;
+  p1, p2: Pointer;
+  STemp: array [0 .. 255] of Byte;
 begin
   ItemSize := FRegion.Meta.ItemSize;
   DTemp := nil;
   PTemp := @STemp[0];
-  Items := FRegion.GetItemPtr(0);
+  p1 := FRegion.GetItemPtr(Index1);
+  p2 := FRegion.GetItemPtr(Index2);
   try
     if ItemSize > sizeof(STemp) then
     begin
       GetMem(DTemp, ItemSize);
       PTemp := DTemp;
     end;
-    Move(PByte(Items)[Index1 * ItemSize], PTemp[0], ItemSize);
-    Move(PByte(Items)[Index2 * ItemSize], PByte(Items)[Index1 * ItemSize], ItemSize);
-    Move(PTemp[0], PByte(Items)[Index2 * ItemSize], ItemSize);
+    Move(PByte(p1)^, PTemp[0], ItemSize);
+    Move(PByte(p2)^, PByte(p1)^, ItemSize);
+    Move(PTemp[0], PByte(p2)^, ItemSize);
   finally
     FreeMem(DTemp);
   end;
@@ -1268,7 +1278,7 @@ end;
 
 function TUnbrokenRegion.GetItems: PByte;
 begin
-  Result := FRegion.Heap.GetHeapRef;
+  Result := FRegion.GetItems;
 end;
 
 function TUnbrokenRegion.GetItemPtr(Index: Integer): Pointer;
@@ -1279,13 +1289,16 @@ end;
 
 function TUnbrokenRegion.NextItem(Item: Pointer): Pointer;
 var
-  p: NativeUInt;
+  i: Integer;
 begin
-  p := NativeUInt(Item) - NativeUInt(FRegion.Heap.GetHeapRef);
-  if p < FRegion.Heap.GetHeapSize then
-    Result := Pointer(NativeUInt(Item) + FRegion.FMeta.ItemSize)
-  else
-    Result := nil;
+  Result := nil;
+  for i := 0 to FRegion.FCount - 1 do
+    if FRegion.GetItemPtr(i) = Item then
+    begin
+      if i + 1 < FRegion.FCount then
+        Result := FRegion.GetItemPtr(i + 1);
+      exit;
+    end;
 end;
 
 function TUnbrokenRegion.GetMeta: PsgItemMeta;
@@ -1296,6 +1309,11 @@ end;
 procedure TUnbrokenRegion.AssignItem(Dest, Src: Pointer);
 begin
   FRegion.AssignItem(@FRegion.FMeta, Dest, Src);
+end;
+
+function TUnbrokenRegion.RunCount: Integer;
+begin
+  Result := FRegion.RunCount;
 end;
 
 {$EndRegion}
@@ -1314,10 +1332,7 @@ end;
 
 function TSegmentedRegion.AddItem: Pointer;
 begin
-  Inc(FRegion.FCount);
-  if FRegion.Capacity <= FRegion.FCount then
-    FRegion.GrowHeap(FRegion.FCount);
-  Result := FRegion.Heap.Occupy(ItemSize);
+  Result := FRegion.Alloc(ItemSize);
 end;
 
 function TSegmentedRegion.GetRegion: PMemoryRegion;
@@ -1341,20 +1356,8 @@ begin
 end;
 
 function TSegmentedRegion.GetItemPtr(Index: Integer): Pointer;
-var
-  n: Integer;
-  s: PMemSegment;
 begin
-  s := FRegion.Heap;
-  while s <> nil do
-  begin
-    n := FRegion.GetOccupiedCount(s);
-    if Index < n then
-      exit(s.GetHeapRef + Index * FRegion.FMeta.ItemSize);
-    Dec(Index, n);
-    s := s.Next;
-  end;
-  Result := nil;
+  Result := FRegion.GetItemPtr(Index);
 end;
 
 function TSegmentedRegion.GetMeta: PsgItemMeta;
@@ -1406,7 +1409,7 @@ var
   Item: PRegionItem;
 begin
   Item := PRegionItem(Ptr);
-  Item.r.FreeHeap(Item.r.Heap);
+  Item.r.Free;
 end;
 
 constructor THeapPool.Create(BlockSize: Word);
@@ -1462,7 +1465,7 @@ end;
 procedure THeapPool.Release(r: PMemoryRegion);
 begin
   try
-    r.FreeHeap(r.Heap);
+    r.Free;
   except
   end;
 end;
@@ -1869,6 +1872,14 @@ begin
 end;
 
 {$EndRegion}
+
+initialization
+  GArenaPool.Init(1024 * 1024);
+  GArena.Init(@GArenaPool);
+
+finalization
+  GArena.Free;
+  GArenaPool.Free;
 
 end.
 

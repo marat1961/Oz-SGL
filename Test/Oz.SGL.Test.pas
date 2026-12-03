@@ -258,6 +258,7 @@ type
     procedure _String;
     procedure _WideString;
     procedure _RawByteString;
+    procedure TestGetItemsSingleRunOnly;
   end;
 
 {$EndRegion}
@@ -273,6 +274,7 @@ type
     procedure TearDown; override;
     procedure Init<T>(var value: T);
   published
+    procedure TestPointerStableAcrossGrowth;
   end;
 
 {$EndRegion}
@@ -2091,6 +2093,25 @@ begin
   _Test<RawByteString>(prm);
 end;
 
+procedure TUnbrokenRegionTest.TestGetItemsSingleRunOnly;
+var
+  i: Integer;
+  ok: Boolean;
+begin
+  meta := SysCtx.CreateMeta<Integer>;
+  region.Init(meta, 8);
+  CheckTrue(region.GetItems <> nil);
+  for i := 0 to 300 do
+    region.AddItem;
+  ok := False;
+  try
+    region.GetItems;
+  except
+    ok := True;
+  end;
+  CheckTrue(ok);
+end;
+
 {$EndRegion}
 
 {$Region 'TSegmentedRegionTest'}
@@ -2110,6 +2131,24 @@ begin
   meta := SysCtx.CreateMeta<T>;
   region.Init(meta, 1024);
   item.Init(region.Region^, value);
+end;
+
+procedure TSegmentedRegionTest.TestPointerStableAcrossGrowth;
+var
+  p, q: Pointer;
+  i: Integer;
+begin
+  meta := SysCtx.CreateMeta<Integer>;
+  region.Init(meta, 1024);
+  p := region.AddItem;
+  PInteger(p)^ := 42;
+  for i := 1 to 600 do
+  begin
+    q := region.AddItem;
+    PInteger(q)^ := i;
+  end;
+  CheckTrue(region.GetItemPtr(0) = p);
+  CheckTrue(PInteger(region.GetItemPtr(0))^ = 42);
 end;
 
 {$EndRegion}

@@ -2010,9 +2010,11 @@ begin
 end;
 
 function TsgList<T>.GetItem(Index: Integer): T;
+type
+  PT = ^T;
 begin
   CheckIndex(Index, FListHelper.GetCount);
-  Result := GetItems[Index];
+  Result := PT(FListHelper.GetPtr(Index))^;
 end;
 
 function TsgList<T>.GetItems: PItems;
@@ -2283,26 +2285,41 @@ end;
 function TsgPointerList.IndexOf(Item: Pointer): Integer;
 var
   i: Integer;
-  p: PPointer;
 begin
-  p := PPointer(FListRegion.GetItems);
   for i := 0 to Count - 1 do
-  begin
-    if p^ = Item then
+    if PPointer(FListRegion.GetItemPtr(i))^ = Item then
       exit(i);
-    Inc(p);
-  end;
   Result := -1;
 end;
 
 procedure TsgPointerList.Sort(Compare: TListSortCompare);
+
+  procedure SortRange(L, R: Integer);
+  var
+    I, J: Integer;
+    Pivot: Pointer;
+  begin
+    if L >= R then exit;
+    I := L;
+    J := R;
+    Pivot := PPointer(FListRegion.GetItemPtr(L + (R - L) shr 1))^;
+    repeat
+      while Compare(PPointer(FListRegion.GetItemPtr(I))^, Pivot) < 0 do Inc(I);
+      while Compare(PPointer(FListRegion.GetItemPtr(J))^, Pivot) > 0 do Dec(J);
+      if I <= J then
+      begin
+        Exchange(I, J);
+        Inc(I);
+        Dec(J);
+      end;
+    until I > J;
+    if L < J then SortRange(L, J);
+    if I < R then SortRange(I, R);
+  end;
+
 begin
   if Count > 1 then
-    QuickSort(PsgPointers(FListRegion.GetItems), 0, Count - 1,
-      function(Item1, Item2: Pointer): Integer
-      begin
-        Result := Compare(Item1, Item2);
-      end);
+    SortRange(0, Count - 1);
 end;
 
 procedure TsgPointerList.Reverse;
