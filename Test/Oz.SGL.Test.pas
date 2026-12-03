@@ -65,6 +65,23 @@ type
 
 {$EndRegion}
 
+{$Region 'TArenaTest'}
+
+  TArenaTest = class(TTestCase)
+  public
+    Pool: TSegmentPool;
+    Arena: TArena;
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestAllocRun;
+    procedure TestPointerStableAcrossRuns;
+    procedure TestResetManaged;
+    procedure TestPoolReuse;
+  end;
+
+{$EndRegion}
+
 {$Region 'TPerson'}
 
   PPerson = ^TPerson;
@@ -5184,12 +5201,99 @@ end;
 
 {$EndRegion}
 
+{$Region 'TArenaTest'}
+
+procedure TArenaTest.SetUp;
+begin
+  inherited;
+  Pool.Init(1024 * 1024);
+  Arena.Init(@Pool);
+end;
+
+procedure TArenaTest.TearDown;
+begin
+  Arena.Free;
+  Pool.Free;
+  inherited;
+end;
+
+procedure TArenaTest.TestAllocRun;
+var
+  meta: TsgItemMeta;
+  h1, h2: TRunHandle;
+  r1, r2: TRun;
+begin
+  meta.Init<Integer>;
+  h1 := Arena.AllocRun(@meta, 256);
+  h2 := Arena.AllocRun(@meta, 256);
+  r1 := Arena.GetRun(h1);
+  r2 := Arena.GetRun(h2);
+  CheckTrue(r1.Base <> nil);
+  CheckTrue(r2.Base <> nil);
+  CheckTrue(r1.Base <> r2.Base);
+  CheckTrue(r1.Slots = 256);
+  CheckTrue(r1.Occupied = 0);
+  CheckTrue(r1.Meta = @meta);
+  CheckTrue(r2.Meta = @meta);
+end;
+
+procedure TArenaTest.TestPointerStableAcrossRuns;
+var
+  meta: TsgItemMeta;
+  p1: Pointer;
+  h: TRunHandle;
+  i: Integer;
+begin
+  meta.Init<Integer>;
+  h := Arena.AllocRun(@meta, 256);
+  p1 := Arena.GetRun(h).Base;
+  for i := 1 to 9 do
+    Arena.AllocRun(@meta, 256);
+  CheckTrue(Arena.GetRun(h).Base = p1);
+end;
+
+procedure TArenaTest.TestResetManaged;
+var
+  meta: TsgItemMeta;
+  h: TRunHandle;
+  r: TRun;
+  s: string;
+  i: Integer;
+begin
+  meta.Init<string>;
+  h := Arena.AllocRun(@meta, 256);
+  r := Arena.GetRun(h);
+  for i := 0 to 3 do
+  begin
+    s := 'value' + IntToStr(i);
+    meta.AssignItem(@meta, PByte(r.Base) + i * SizeOf(string), @s);
+  end;
+  Arena.SetOccupied(h, 4);
+  Arena.Reset;
+  CheckTrue(Arena.RunCount = 0);
+  CheckTrue(s = 'value3');
+end;
+
+procedure TArenaTest.TestPoolReuse;
+var
+  p1, p2: Pointer;
+begin
+  p1 := Pool.Acquire(64);
+  CheckTrue(p1 <> nil);
+  Pool.Release(p1);
+  p2 := Pool.Acquire(64);
+  CheckTrue(p1 = p2);
+end;
+
+{$EndRegion}
+
 initialization
 
   // Oz.SGL.HandleManager
   RegisterTest(TsgHandleManagerTest.Suite);
 
   // Oz.SGL.Heap
+  RegisterTest(TArenaTest.Suite);
   RegisterTest(TsgMemoryManagerTest.Suite);
   RegisterTest(TsgItemTest.Suite);
   RegisterTest(THeapPoolTest.Suite);

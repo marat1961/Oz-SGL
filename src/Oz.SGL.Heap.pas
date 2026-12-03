@@ -180,6 +180,51 @@ type
 
 {$EndRegion}
 
+{$Region 'TSegmentPool and TArena: Bump-pointer arenas'}
+
+  TSegmentPool = record
+  private
+    FBlockSize: NativeUInt;
+    FFree: Pointer;
+  public
+    procedure Init(BlockSize: NativeUInt);
+    function Acquire(Size: NativeUInt): Pointer;
+    procedure Release(P: Pointer);
+    procedure Free;
+    property BlockSize: NativeUInt read FBlockSize;
+  end;
+  PSegmentPool = ^TSegmentPool;
+
+  TRun = record
+    Base: Pointer;
+    Slots: Integer;
+    Occupied: Integer;
+    Meta: PsgItemMeta;
+  end;
+  PRun = ^TRun;
+  TRunHandle = Integer;
+
+  TArena = record
+  private
+    FPool: PSegmentPool;
+    FRuns: array of TRun;
+    FBlocks: array of Pointer;
+    FCur: PByte;
+    FLimit: PByte;
+    procedure NewBlock(Need: NativeUInt);
+  public
+    procedure Init(Pool: PSegmentPool);
+    function AllocRun(Meta: PsgItemMeta; Slots: Integer): TRunHandle;
+    function GetRun(Handle: TRunHandle): TRun;
+    procedure SetOccupied(Handle: TRunHandle; Count: Integer);
+    function RunCount: Integer;
+    procedure Reset;
+    procedure Free;
+  end;
+  PArena = ^TArena;
+
+{$EndRegion}
+
 {$Region 'TsgMeta: unified metadata'}
 
 { We need a structure to store information for some type (metadata).
@@ -1420,6 +1465,152 @@ begin
     r.FreeHeap(r.Heap);
   except
   end;
+end;
+
+{$EndRegion}
+
+{$Region 'TSegmentPool and TArena'}
+
+procedure TSegmentPool.Init(BlockSize: NativeUInt);
+begin
+  FBlockSize := BlockSize;
+  FFree := nil;
+end;
+
+function TSegmentPool.Acquire(Size: NativeUInt): Pointer;
+var
+  n: NativeUInt;
+begin
+  if FFree <> nil then
+  begin
+    Result := FFree;
+    FFree := PPointer(FFree)^;
+    exit;
+  end;
+  if Size > FBlockSize then
+    n := Size
+  else
+    n := FBlockSize;
+  GetMem(Result, n);
+end;
+
+procedure TSegmentPool.Release(P: Pointer);
+begin
+  if P = nil then exit;
+  PPointer(P)^ := FFree;
+  FFree := P;
+end;
+
+procedure TSegmentPool.Free;
+var
+  p: Pointer;
+begin
+  while FFree <> nil do
+  begin
+    p := FFree;
+    FFree := PPointer(FFree)^;
+    FreeMem(p);
+  end;
+  FBlockSize := 0;
+end;
+
+const
+  RunSlots = 256;
+
+procedure TArena.Init(Pool: PSegmentPool);
+begin
+  FPool := Pool;
+  SetLength(FRuns, 0);
+  SetLength(FBlocks, 0);
+  FCur := nil;
+  FLimit := nil;
+end;
+
+procedure TArena.NewBlock(Need: NativeUInt);
+var
+  sz: NativeUInt;
+  p: Pointer;
+begin
+  if Need > FPool.BlockSize then
+    sz := Need
+  else
+    sz := FPool.BlockSize;
+  p := FPool.Acquire(sz);
+  if p = nil then
+    raise EsgError.Create(EsgError.NotEnoughMemory);
+  SetLength(FBlocks, Length(FBlocks) + 1);
+  FBlocks[High(FBlocks)] := p;
+  FCur := PByte(p);
+  FLimit := PByte(NativeUInt(p) + sz);
+end;
+
+function TArena.AllocRun(Meta: PsgItemMeta; Slots: Integer): TRunHandle;
+var
+  aligned: Integer;
+  size: NativeUInt;
+begin
+  if (Meta = nil) or (Slots <= 0) then
+    raise EsgError.Create(EsgError.InvalidParameters);
+  aligned := ((Slots + RunSlots - 1) div RunSlots) * RunSlots;
+  size := NativeUInt(aligned) * NativeUInt(Meta.ItemSize);
+  if (FCur = nil) or (NativeUInt(FCur) + size > NativeUInt(FLimit)) then
+    NewBlock(size);
+  Result := Length(FRuns);
+  SetLength(FRuns, Result + 1);
+  FRuns[Result].Base := FCur;
+  FRuns[Result].Slots := aligned;
+  FRuns[Result].Occupied := 0;
+  FRuns[Result].Meta := Meta;
+  FCur := PByte(NativeUInt(FCur) + size);
+end;
+
+function TArena.GetRun(Handle: TRunHandle): TRun;
+begin
+  Check((Handle >= 0) and (Handle < Length(FRuns)));
+  Result := FRuns[Handle];
+end;
+
+procedure TArena.SetOccupied(Handle: TRunHandle; Count: Integer);
+begin
+  Check((Handle >= 0) and (Handle < Length(FRuns)));
+  FRuns[Handle].Occupied := Count;
+end;
+
+function TArena.RunCount: Integer;
+begin
+  Result := Length(FRuns);
+end;
+
+procedure TArena.Reset;
+var
+  i, j: Integer;
+  meta: PsgItemMeta;
+  p: PByte;
+begin
+  for i := 0 to High(FRuns) do
+  begin
+    meta := FRuns[i].Meta;
+    if (meta <> nil) and meta.h.ManagedType and Assigned(meta.FreeItem) then
+    begin
+      p := PByte(FRuns[i].Base);
+      for j := 0 to FRuns[i].Occupied - 1 do
+      begin
+        meta.FreeItem(meta, p);
+        p := PByte(NativeUInt(p) + NativeUInt(meta.ItemSize));
+      end;
+    end;
+  end;
+  for i := 0 to High(FBlocks) do
+    FPool.Release(FBlocks[i]);
+  SetLength(FBlocks, 0);
+  SetLength(FRuns, 0);
+  FCur := nil;
+  FLimit := nil;
+end;
+
+procedure TArena.Free;
+begin
+  Reset;
 end;
 
 {$EndRegion}
