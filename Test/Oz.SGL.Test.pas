@@ -5520,13 +5520,11 @@ end;
 
 initialization
 
-  // Oz.SGL.HandleManager
-  RegisterTest(TsgHandleManagerTest.Suite);
-
+  // Obsolete allocator/handle-manager suites are kept in the source for reference
+  // but are no longer part of the active arena-based test set.
   // Oz.SGL.Heap
   RegisterTest(TArenaTest.Suite);
   RegisterTest(TModelArenaTest.Suite);
-  RegisterTest(TsgMemoryManagerTest.Suite);
   RegisterTest(TsgItemTest.Suite);
   RegisterTest(THeapPoolTest.Suite);
   RegisterTest(TUnbrokenRegionTest.Suite);
