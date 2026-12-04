@@ -65,6 +65,21 @@ type
 
 {$EndRegion}
 
+{$Region 'TModelArenaTest'}
+
+  TModelArenaTest = class(TTestCase)
+  public
+    TempPool, ModelPool: TSegmentPool;
+    TempArena, ModelArena: TArena;
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestTempResetKeepsModel;
+    procedure TestValueCopy;
+  end;
+
+{$EndRegion}
+
 {$Region 'TArenaTest'}
 
   TArenaTest = class(TTestCase)
@@ -5354,6 +5369,69 @@ end;
 
 {$EndRegion}
 
+{$Region 'TModelArenaTest'}
+
+procedure TModelArenaTest.SetUp;
+begin
+  inherited;
+  TempPool.Init(1024 * 1024);
+  ModelPool.Init(1024 * 1024);
+  TempArena.Init(@TempPool);
+  ModelArena.Init(@ModelPool);
+end;
+
+procedure TModelArenaTest.TearDown;
+begin
+  TempArena.Free;
+  ModelArena.Free;
+  TempPool.Free;
+  ModelPool.Free;
+  inherited;
+end;
+
+procedure TModelArenaTest.TestTempResetKeepsModel;
+var
+  meta: TsgItemMeta;
+  ht, hm: TRunHandle;
+  pt, pm: PByte;
+  i: Integer;
+begin
+  meta.Init<Integer>;
+  ht := TempArena.AllocRun(@meta, 16);
+  hm := ModelArena.AllocRun(@meta, 16);
+  pt := PByte(TempArena.GetRun(ht).Base);
+  pm := PByte(ModelArena.GetRun(hm).Base);
+  for i := 0 to 15 do
+    PInteger(NativeUInt(pt) + i * SizeOf(Integer))^ := i + 100;
+  for i := 0 to 15 do
+    TempArena.CopyValue(PByte(NativeUInt(pt) + i * SizeOf(Integer)),
+      PByte(NativeUInt(pm) + i * SizeOf(Integer)), @meta);
+  TempArena.Reset;
+  for i := 0 to 15 do
+    CheckTrue(PInteger(NativeUInt(pm) + i * SizeOf(Integer))^ = i + 100);
+end;
+
+procedure TModelArenaTest.TestValueCopy;
+var
+  meta: TsgItemMeta;
+  ht, hm: TRunHandle;
+  pt, pm: Pointer;
+  s: string;
+begin
+  meta.Init<string>;
+  ht := TempArena.AllocRun(@meta, 16);
+  hm := ModelArena.AllocRun(@meta, 16);
+  pt := TempArena.GetRun(ht).Base;
+  pm := ModelArena.GetRun(hm).Base;
+  s := 'value';
+  meta.AssignItem(@meta, pt, @s);
+  TempArena.CopyValue(pt, pm, @meta);
+  TempArena.Reset;
+  CheckTrue(PString(pm)^ = 'value');
+end;
+
+{$EndRegion}
+
 {$Region 'TArenaTest'}
 
 procedure TArenaTest.SetUp;
@@ -5447,6 +5525,7 @@ initialization
 
   // Oz.SGL.Heap
   RegisterTest(TArenaTest.Suite);
+  RegisterTest(TModelArenaTest.Suite);
   RegisterTest(TsgMemoryManagerTest.Suite);
   RegisterTest(TsgItemTest.Suite);
   RegisterTest(THeapPoolTest.Suite);

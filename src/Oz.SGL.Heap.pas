@@ -216,6 +216,7 @@ type
     procedure Init(Pool: PSegmentPool);
     function AllocRun(Meta: PsgItemMeta; Slots: Integer): TRunHandle;
     function GetRun(Handle: TRunHandle): TRun;
+    procedure CopyValue(Src, Dst: Pointer; Meta: PsgItemMeta);
     procedure SetOccupied(Handle: TRunHandle; Count: Integer);
     function RunCount: Integer;
     procedure Reset;
@@ -505,6 +506,10 @@ type
     function CreateRegion(Meta: PsgItemMeta): PSegmentedRegion; inline;
     // Release the region
     procedure Release(r: PMemoryRegion); inline;
+    // Temporary arena (reset each processing cycle)
+    function TempArena: PArena;
+    // Persistent model arena
+    function ModelArena: PArena;
     // Clear main memory pool
     procedure ClearHeapPool;
 
@@ -535,6 +540,8 @@ implementation
 var
   GArenaPool: TSegmentPool;
   GArena: TArena;
+  GArenaModelPool: TSegmentPool;
+  GArenaModel: TArena;
 
 type
   PBytes = ^TBytes;
@@ -1607,6 +1614,13 @@ begin
   Result := Length(FRuns);
 end;
 
+procedure TArena.CopyValue(Src, Dst: Pointer; Meta: PsgItemMeta);
+begin
+  if (Src = nil) or (Dst = nil) or (Meta = nil) then
+    raise EsgError.Create(EsgError.InvalidParameters);
+  Meta.AssignItem(Meta, Dst, Src);
+end;
+
 procedure TArena.Reset;
 var
   i, j: Integer;
@@ -1894,15 +1908,29 @@ begin
 
 end;
 
+function TsgContext.TempArena: PArena;
+begin
+  Result := @GArena;
+end;
+
+function TsgContext.ModelArena: PArena;
+begin
+  Result := @GArenaModel;
+end;
+
 {$EndRegion}
 
 initialization
   GArenaPool.Init(1024 * 1024);
   GArena.Init(@GArenaPool);
+  GArenaModelPool.Init(1024 * 1024);
+  GArenaModel.Init(@GArenaModelPool);
 
 finalization
   GArena.Free;
   GArenaPool.Free;
+  GArenaModel.Free;
+  GArenaModelPool.Free;
 
 end.
 
