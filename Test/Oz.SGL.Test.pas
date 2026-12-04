@@ -419,6 +419,9 @@ type
     procedure TestSort;
     procedure TestReverse;
     procedure TestAssign;
+    procedure TestInsertAcrossRuns;
+    procedure TestDeleteAcrossRuns;
+    procedure TestSortAcrossRuns;
   end;
 
 {$EndRegion}
@@ -3526,6 +3529,58 @@ begin
   finally
     Source.Free;
   end;
+end;
+
+procedure TestTsgList.TestInsertAcrossRuns;
+var
+  a: TTestRecord;
+  i: Integer;
+begin
+  for i := 600 downto 1 do
+  begin
+    a.Init(i, i);
+    List.Insert(0, a);
+  end;
+  CheckTrue(List.Count = 600);
+  for i := 0 to 599 do
+    CheckTrue(List.Items[i].v = i + 1);
+end;
+
+procedure TestTsgList.TestDeleteAcrossRuns;
+var
+  a: TTestRecord;
+  i: Integer;
+begin
+  for i := 1 to 600 do
+  begin
+    a.Init(i, i);
+    List.Add(a);
+  end;
+  List.Delete(0);
+  List.Delete(255);
+  List.Delete(256);
+  List.Delete(596);
+  CheckTrue(List.Count = 596);
+  CheckTrue(List.Items[0].v = 2);
+  CheckTrue(List.Items[List.Count - 1].v = 599);
+end;
+
+procedure TestTsgList.TestSortAcrossRuns;
+var
+  a: TTestRecord;
+  p300: PTestRecord;
+  i: Integer;
+begin
+  for i := 1 to 600 do
+  begin
+    a.Init(601 - i, 601 - i);
+    List.Add(a);
+  end;
+  p300 := List.GetPtr(300);
+  List.Sort(TestRecordCompare);
+  for i := 0 to 599 do
+    CheckTrue(List.Items[i].v = i + 1);
+  CheckTrue(List.GetPtr(300) = p300);
 end;
 
 {$EndRegion}
