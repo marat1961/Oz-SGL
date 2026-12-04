@@ -464,6 +464,7 @@ type
     procedure _Reverse;
     procedure _Sort;
     procedure _Eol;
+    procedure TestPointerStableAcrossGrowth;
   end;
 
 {$EndRegion}
@@ -486,6 +487,7 @@ type
     procedure _MinMax;
     procedure _Find;
     procedure _FindStatic;
+    procedure TestPointerStableAcrossGrowth;
   end;
 
 {$EndRegion}
@@ -4100,6 +4102,29 @@ begin
   CheckTrue(i = -1);
 end;
 
+procedure TsgForwardListTest.TestPointerStableAcrossGrowth;
+var
+  it: TsgForwardList<TPerson>.TIterator;
+  p: Pointer;
+  person: TPerson;
+  i: Integer;
+begin
+  person.id := 1;
+  person.name := 'first';
+  it := List.PushFront;
+  it.Value^ := person;
+  p := Pointer(it.Item);
+  for i := 1 to 1999 do
+  begin
+    person.id := i + 1;
+    person.name := IntToStr(i + 1);
+    List.PushFront(person);
+  end;
+  it.Item := TsgForwardList<TPerson>.PItem(p);
+  CheckTrue(it.Value.id = 1);
+  CheckTrue(it.Value.name = 'first');
+end;
+
 {$EndRegion}
 
 {$Region 'TSplayTreeTest'}
@@ -4228,6 +4253,17 @@ begin
 
   CheckTrue(tree.FindStatic(-2).k = -2);
   CheckTrue(tree.find(2) = tree.root);
+end;
+
+procedure TSplayTreeTest.TestPointerStableAcrossGrowth;
+var
+  p: TSplayTree<Double>.PNode;
+  i: Integer;
+begin
+  p := tree.Insert(1234.5);
+  for i := 1 to 2000 do
+    tree.Insert(i * 2.0);
+  CheckTrue(p.k = 1234.5);
 end;
 
 {$EndRegion}
