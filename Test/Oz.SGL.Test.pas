@@ -69,6 +69,7 @@ type
 
   TModelArenaTest = class(TTestCase)
   public
+    meta: TsgItemMeta;
     TempPool, ModelPool: TSegmentPool;
     TempArena, ModelArena: TArena;
     procedure SetUp; override;
@@ -84,6 +85,7 @@ type
 
   TArenaTest = class(TTestCase)
   public
+    meta: TsgItemMeta;
     Pool: TSegmentPool;
     Arena: TArena;
     procedure SetUp; override;
@@ -93,6 +95,7 @@ type
     procedure TestPointerStableAcrossRuns;
     procedure TestResetManaged;
     procedure TestPoolReuse;
+    procedure TestResetCallsOnFree;
   end;
 
 {$EndRegion}
@@ -437,6 +440,8 @@ type
     procedure TestInsertAcrossRuns;
     procedure TestDeleteAcrossRuns;
     procedure TestSortAcrossRuns;
+    procedure TestDeleteThenAdd;
+    procedure TestListPropertyAcrossRuns;
   end;
 
 {$EndRegion}
@@ -3600,6 +3605,38 @@ begin
   CheckTrue(List.GetPtr(300) = p300);
 end;
 
+procedure TestTsgList.TestDeleteThenAdd;
+var
+  a: TTestRecord;
+  i: Integer;
+begin
+  for i := 1 to 600 do
+  begin
+    a.Init(i, i);
+    List.Add(a);
+  end;
+  List.Delete(5);
+  a.Init(9999, 9999);
+  List.Add(a);
+  CheckTrue(List.Count = 600);
+  CheckTrue(List.Items[List.Count - 1].v = 9999);
+end;
+
+procedure TestTsgList.TestListPropertyAcrossRuns;
+var
+  a: TTestRecord;
+  i: Integer;
+begin
+  for i := 1 to 600 do
+  begin
+    a.Init(i, i);
+    List.Add(a);
+  end;
+  CheckTrue(List.List <> nil);
+  CheckTrue(List.List[0].v = 1);
+  CheckTrue(List.List[599].v = 600);
+end;
+
 {$EndRegion}
 
 {$Region 'TsgRecordListTest'}
@@ -5391,7 +5428,6 @@ end;
 
 procedure TModelArenaTest.TestTempResetKeepsModel;
 var
-  meta: TsgItemMeta;
   ht, hm: TRunHandle;
   pt, pm: PByte;
   i: Integer;
@@ -5413,7 +5449,6 @@ end;
 
 procedure TModelArenaTest.TestValueCopy;
 var
-  meta: TsgItemMeta;
   ht, hm: TRunHandle;
   pt, pm: Pointer;
   s: string;
@@ -5434,6 +5469,14 @@ end;
 
 {$Region 'TArenaTest'}
 
+var
+  ArenaFreeCount: Integer;
+
+procedure CountFree(P: Pointer);
+begin
+  Inc(ArenaFreeCount);
+end;
+
 procedure TArenaTest.SetUp;
 begin
   inherited;
@@ -5450,7 +5493,6 @@ end;
 
 procedure TArenaTest.TestAllocRun;
 var
-  meta: TsgItemMeta;
   h1, h2: TRunHandle;
   r1, r2: TRun;
 begin
@@ -5470,7 +5512,6 @@ end;
 
 procedure TArenaTest.TestPointerStableAcrossRuns;
 var
-  meta: TsgItemMeta;
   p1: Pointer;
   h: TRunHandle;
   i: Integer;
@@ -5485,7 +5526,6 @@ end;
 
 procedure TArenaTest.TestResetManaged;
 var
-  meta: TsgItemMeta;
   h: TRunHandle;
   r: TRun;
   s: string;
@@ -5514,6 +5554,18 @@ begin
   Pool.Release(p1);
   p2 := Pool.Acquire(64);
   CheckTrue(p1 = p2);
+end;
+
+procedure TArenaTest.TestResetCallsOnFree;
+var
+  h: TRunHandle;
+begin
+  ArenaFreeCount := 0;
+  meta.Init<Integer>(CountFree);
+  h := Arena.AllocRun(@meta, 256);
+  Arena.SetOccupied(h, 1);
+  Arena.Reset;
+  CheckTrue(ArenaFreeCount = 1);
 end;
 
 {$EndRegion}

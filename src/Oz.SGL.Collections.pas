@@ -1164,7 +1164,7 @@ type
     TSharedData = record
       Meta: TsgItemMeta;
       Region: TSharedRegion;
-      List: TsgArrayHelper;
+      List: TSlotArray;
     end;
     TMetaList = array [TRegionId] of TSharedData;
   private
@@ -1411,8 +1411,9 @@ end;
 
 procedure TSlotArray.Init(Arena: PArena; Meta: PsgItemMeta; Capacity: Integer);
 begin
-  // Arena is accepted now and wired in Task 6; TMemoryRegion uses the default arena.
   FRegion.Init(Meta, Capacity);
+  if Arena <> nil then
+    FRegion.UseModelArena;
   if Capacity > 0 then
     FRegion.IncreaseCapacity(Capacity);
   FCount := 0;
@@ -1913,28 +1914,18 @@ end;
 
 procedure TsgListHelper.Exchange(Index1, Index2: Integer);
 var
-  ItemSize: Integer;
-  DTemp: PByte;
-  PTemp: PByte;
+  tmp: Pointer;
   p1, p2: Pointer;
-  STemp: array [0..255] of Byte;
 begin
-  ItemSize := FRegion.Meta.ItemSize;
-  DTemp := nil;
-  PTemp := @STemp[0];
   p1 := FRegion.GetItemPtr(Index1);
   p2 := FRegion.GetItemPtr(Index2);
+  tmp := AllocMem(FRegion.ItemSize);
   try
-    if ItemSize > sizeof(STemp) then
-    begin
-      GetMem(DTemp, ItemSize);
-      PTemp := DTemp;
-    end;
-    Move(PByte(p1)^, PTemp[0], ItemSize);
-    Move(PByte(p2)^, PByte(p1)^, ItemSize);
-    Move(PTemp[0], PByte(p2)^, ItemSize);
+    FRegion.AssignItem(tmp, p1);
+    FRegion.AssignItem(p1, p2);
+    FRegion.AssignItem(p2, tmp);
   finally
-    FreeMem(DTemp);
+    FreeMem(tmp);
   end;
 end;
 
@@ -1982,7 +1973,7 @@ end;
 
 function TsgListHelper.GetItems: PByte;
 begin
-  Result := FRegion.GetItems;
+  Result := FRegion.GetItemPtr(0);
 end;
 
 function TsgListHelper.Compare(const Left, Right): Boolean;
@@ -4471,7 +4462,7 @@ begin
       rSharedRegion: dt.Meta.Init<TsgArrayHelper>;
     end;
     dt.Region.Init(@dt.Meta, 65536);
-    dt.List.Init(@dt.Region, 4096);
+    dt.List.Init(nil, @dt.Meta, 256);
   end;
 end;
 

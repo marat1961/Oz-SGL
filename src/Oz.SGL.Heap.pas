@@ -324,6 +324,8 @@ type
     function IncreaseAndAlloc(NewCount: Integer): Pointer;
     // Mark a slot as occupied for managed-field finalisation
     procedure OccupyIndex(Index: Integer);
+    procedure SetCount(NewCount: Integer);
+    procedure UseModelArena;
     // Allocate memory of a specified size and return its pointer
     function Alloc(Size: Integer): Pointer;
     // Get a pointer to an element of an array of the specified type
@@ -510,6 +512,8 @@ type
     function TempArena: PArena;
     // Persistent model arena
     function ModelArena: PArena;
+    // End of a processing cycle: recycle all temporary runs
+    procedure ResetTempArena;
     // Clear main memory pool
     procedure ClearHeapPool;
 
@@ -1021,6 +1025,33 @@ begin
   end;
 end;
 
+procedure TMemoryRegion.UseModelArena;
+begin
+  FArena := @GArenaModel;
+end;
+
+procedure TMemoryRegion.SetCount(NewCount: Integer);
+var
+  i, cum: Integer;
+  h: TRunHandle;
+  r: TRun;
+begin
+  cum := 0;
+  for i := 0 to High(FRuns) do
+  begin
+    h := FRuns[i];
+    r := FArena.GetRun(h);
+    if NewCount <= cum then
+      FArena.SetOccupied(h, 0)
+    else if NewCount >= cum + r.Slots then
+      FArena.SetOccupied(h, r.Slots)
+    else
+      FArena.SetOccupied(h, NewCount - cum);
+    Inc(cum, r.Slots);
+  end;
+  FCount := NewCount;
+end;
+
 function TMemoryRegion.Grow(NewCount: Integer): Integer;
 begin
   Result := FCapacity;
@@ -1231,7 +1262,7 @@ begin
   while FRegion.FCount < NewCount do
     FRegion.Alloc(ItemSize);
   if NewCount < FRegion.FCount then
-    FRegion.FCount := NewCount;
+    FRegion.SetCount(NewCount);
 end;
 
 function TUnbrokenRegion.AddItem: PByte;
@@ -1257,33 +1288,23 @@ begin
   CheckIndex(Index, FRegion.FCount);
   for i := Index to FRegion.FCount - 2 do
     FRegion.AssignItem(@FRegion.FMeta, FRegion.GetItemPtr(i), FRegion.GetItemPtr(i + 1));
-  Dec(FRegion.FCount);
+  FRegion.SetCount(FRegion.FCount - 1);
 end;
 
 procedure TUnbrokenRegion.Exchange(Index1, Index2: Integer);
 var
-  ItemSize: Integer;
-  DTemp: PByte;
-  PTemp: PByte;
+  tmp: Pointer;
   p1, p2: Pointer;
-  STemp: array [0 .. 255] of Byte;
 begin
-  ItemSize := FRegion.Meta.ItemSize;
-  DTemp := nil;
-  PTemp := @STemp[0];
   p1 := FRegion.GetItemPtr(Index1);
   p2 := FRegion.GetItemPtr(Index2);
+  tmp := AllocMem(FRegion.ItemSize);
   try
-    if ItemSize > sizeof(STemp) then
-    begin
-      GetMem(DTemp, ItemSize);
-      PTemp := DTemp;
-    end;
-    Move(PByte(p1)^, PTemp[0], ItemSize);
-    Move(PByte(p2)^, PByte(p1)^, ItemSize);
-    Move(PTemp[0], PByte(p2)^, ItemSize);
+    FRegion.AssignItem(@FRegion.FMeta, tmp, p1);
+    FRegion.AssignItem(@FRegion.FMeta, p1, p2);
+    FRegion.AssignItem(@FRegion.FMeta, p2, tmp);
   finally
-    FreeMem(DTemp);
+    FreeMem(tmp);
   end;
 end;
 
@@ -1513,18 +1534,26 @@ end;
 function TSegmentPool.Acquire(Size: NativeUInt): Pointer;
 var
   n: NativeUInt;
+  p: PByte;
 begin
-  if FFree <> nil then
+  p := PByte(FFree);
+  while p <> nil do
   begin
-    Result := FFree;
-    FFree := PPointer(FFree)^;
-    exit;
+    if PNativeUInt(PByte(NativeUInt(p) - SizeOf(NativeUInt)))^ >= Size then
+    begin
+      FFree := PPointer(p)^;
+      Result := p;
+      exit;
+    end;
+    p := PPointer(p)^;
   end;
   if Size > FBlockSize then
     n := Size
   else
     n := FBlockSize;
-  GetMem(Result, n);
+  GetMem(p, n + SizeOf(NativeUInt));
+  PNativeUInt(p)^ := n;
+  Result := p + SizeOf(NativeUInt);
 end;
 
 procedure TSegmentPool.Release(P: Pointer);
@@ -1542,7 +1571,7 @@ begin
   begin
     p := FFree;
     FFree := PPointer(FFree)^;
-    FreeMem(p);
+    FreeMem(Pointer(NativeUInt(p) - SizeOf(NativeUInt)));
   end;
   FBlockSize := 0;
 end;
@@ -1571,6 +1600,7 @@ begin
   p := FPool.Acquire(sz);
   if p = nil then
     raise EsgError.Create(EsgError.NotEnoughMemory);
+  FillChar(p^, sz, 0);
   SetLength(FBlocks, Length(FBlocks) + 1);
   FBlocks[High(FBlocks)] := p;
   FCur := PByte(p);
@@ -1630,7 +1660,7 @@ begin
   for i := 0 to High(FRuns) do
   begin
     meta := FRuns[i].Meta;
-    if (meta <> nil) and meta.h.ManagedType and Assigned(meta.FreeItem) then
+    if (meta <> nil) and Assigned(meta.FreeItem) then
     begin
       p := PByte(FRuns[i].Base);
       for j := 0 to FRuns[i].Occupied - 1 do
@@ -1916,6 +1946,11 @@ end;
 function TsgContext.ModelArena: PArena;
 begin
   Result := @GArenaModel;
+end;
+
+procedure TsgContext.ResetTempArena;
+begin
+  GArena.Reset;
 end;
 
 {$EndRegion}
