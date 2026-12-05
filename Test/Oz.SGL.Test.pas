@@ -96,6 +96,7 @@ type
     procedure TestResetManaged;
     procedure TestPoolReuse;
     procedure TestResetCallsOnFree;
+    procedure TestResetAfterMetaScope;
   end;
 
 {$EndRegion}
@@ -5506,8 +5507,8 @@ begin
   CheckTrue(r1.Base <> r2.Base);
   CheckTrue(r1.Slots = 256);
   CheckTrue(r1.Occupied = 0);
-  CheckTrue(r1.Meta = @meta);
-  CheckTrue(r2.Meta = @meta);
+  CheckTrue(r1.Meta.ItemSize = SizeOf(Integer));
+  CheckTrue(r2.Meta.ItemSize = SizeOf(Integer));
 end;
 
 procedure TArenaTest.TestPointerStableAcrossRuns;
@@ -5566,6 +5567,29 @@ begin
   Arena.SetOccupied(h, 1);
   Arena.Reset;
   CheckTrue(ArenaFreeCount = 1);
+end;
+
+procedure TArenaTest.TestResetAfterMetaScope;
+
+  procedure Fill;
+  var
+    m: TsgItemMeta;
+    h: TRunHandle;
+    r: TRun;
+    s: string;
+  begin
+    m.Init<string>;
+    h := Arena.AllocRun(@m, 16);
+    r := Arena.GetRun(h);
+    s := 'scoped';
+    m.AssignItem(@m, r.Base, @s);
+    Arena.SetOccupied(h, 1);
+  end;
+
+begin
+  Fill;
+  Arena.Reset;
+  CheckTrue(Arena.RunCount = 0);
 end;
 
 {$EndRegion}

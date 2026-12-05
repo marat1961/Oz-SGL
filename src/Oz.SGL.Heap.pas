@@ -199,7 +199,8 @@ type
     Base: Pointer;
     Slots: Integer;
     Occupied: Integer;
-    Meta: PsgItemMeta;
+    // Copy metadata: the original record may be gone when the arena is reset.
+    Meta: TsgItemMeta;
   end;
   PRun = ^TRun;
   TRunHandle = Integer;
@@ -1623,7 +1624,7 @@ begin
   FRuns[Result].Base := FCur;
   FRuns[Result].Slots := aligned;
   FRuns[Result].Occupied := 0;
-  FRuns[Result].Meta := Meta;
+  FRuns[Result].Meta := Meta^;
   FCur := PByte(NativeUInt(FCur) + size);
 end;
 
@@ -1659,8 +1660,8 @@ var
 begin
   for i := 0 to High(FRuns) do
   begin
-    meta := FRuns[i].Meta;
-    if (meta <> nil) and Assigned(meta.FreeItem) then
+    meta := @FRuns[i].Meta;
+    if Assigned(meta.FreeItem) then
     begin
       p := PByte(FRuns[i].Base);
       for j := 0 to FRuns[i].Occupied - 1 do
