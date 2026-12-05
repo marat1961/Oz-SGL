@@ -69,7 +69,7 @@ type
     class function From(m: PsgItemMeta): TsgHasher; overload; static;
     class function From(const Comparer: TComparer): TsgHasher; overload; static;
     function Equals(a, b: Pointer): Boolean;
-    function GetHash(k: Pointer): Integer;
+    function GetHash(k: Pointer): Cardinal;
   end;
 
 {$EndRegion}
@@ -314,7 +314,7 @@ begin
   if TObject(key^) = nil then
     Result := 63
   else
-    Result := TObject(key^).GetHashCode;
+    Result := Cardinal(TObject(key^).GetHashCode);
 end;
 
 type
@@ -588,7 +588,7 @@ begin
   Result := PComparer(FComparer).Equals(a, b);
 end;
 
-function TsgHasher.GetHash(k: Pointer): Integer;
+function TsgHasher.GetHash(k: Pointer): Cardinal;
 begin
   Result := PComparer(FComparer).Hash(k);
 end;

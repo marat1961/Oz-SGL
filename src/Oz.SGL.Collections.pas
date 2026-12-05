@@ -48,7 +48,7 @@ type
 
   TMemoryDescriptor = record
     h: hCollection;
-    Count: Cardinal;
+    Count: Integer;
     Items: PByte;
     procedure Clear;
   end;
@@ -58,32 +58,46 @@ type
   private
     FDesc: TMemoryDescriptor;
     FRegion: PSharedRegion;
-    FCount: Cardinal;
+    FCount: Integer;
   public
-    procedure Init(Region: PSharedRegion; Capacity: Cardinal);
+    procedure Init(Region: PSharedRegion; Capacity: Integer);
     procedure Free;
     procedure Grow;
-    procedure SetCapacity(NewCapacity: Cardinal);
-    procedure SetCount(NewCount: Cardinal);
+    procedure SetCapacity(NewCapacity: Integer);
+    procedure SetCount(NewCount: Integer);
     function Add: PByte;
-    function Insert(Index: Cardinal): PByte;
-    function GetItem(Index: Cardinal): PByte; inline;
+    function Insert(Index: Integer): PByte;
+    function GetItem(Index: Integer): PByte; inline;
+  end;
+
+  TSlotArray = record
+  private
+    FRegion: TMemoryRegion;
+    FCount: Integer;
+  public
+    procedure Init(Arena: PArena; Meta: PsgItemMeta; Capacity: Integer);
+    procedure Free;
+    function Add: PByte;
+    function Insert(Index: Integer): PByte;
+    function GetItem(Index: Integer): PByte;
+    procedure SetCount(NewCount: Integer);
+    property Count: Integer read FCount;
   end;
 
   TsgArray<T> = record
   type
     PItem = ^T;
   private
-    FList: TsgArrayHelper;
-    function GetItem(Index: Cardinal): PItem; inline;
-    procedure SetCount(NewCount: Cardinal); inline;
+    FList: TSlotArray;
+    function GetItem(Index: Integer): PItem; inline;
+    procedure SetCount(NewCount: Integer); inline;
   public
-    procedure Init(Region: PSharedRegion; Capacity: Cardinal);
+    procedure Init(Region: PSharedRegion; Capacity: Integer);
     procedure Free; inline;
-    function Insert(Index: Cardinal): PItem; inline;
+    function Insert(Index: Integer): PItem; inline;
     function Add: PItem; inline;
-    property Count: Cardinal read FList.FCount write SetCount;
-    property Items[Index: Cardinal]: PItem read GetItem;
+    property Count: Integer read FList.FCount write SetCount;
+    property Items[Index: Integer]: PItem read GetItem;
   end;
 
 {$EndRegion}
@@ -96,25 +110,25 @@ type
     // Align tuple element to the word boundary
     AllignTuple = sizeof(Pointer);
   private
-    FOffset: Cardinal;
+    FOffset: Integer;
     FMeta: TsgItemMeta;
     function GetMeta: PsgItemMeta;
     function GetFreeItem: TFreeItem;
     function GetAssignItem: TAssignProc;
-    function GetItemSize: Cardinal;
+    function GetItemSize: Integer;
   public
     procedure Init<T>;
     // Determine the offset to the start of the next tuple element.
-    function NextTupleOffset(Allign: Boolean): Cardinal;
+    function NextTupleOffset(Allign: Boolean): Integer;
     // The offset of an element in a tuple
-    property Offset: Cardinal read FOffset write FOffset;
+    property Offset: Integer read FOffset write FOffset;
     // Tuple element metadata
     property Meta: PsgItemMeta read GetMeta;
     // Free tuple element
     property Free: TFreeItem read GetFreeItem;
     // Dest^ := Value^; - Assign tuple element
     property Assign: TAssignProc read GetAssignItem;
-    property Size: Cardinal read GetItemSize;
+    property Size: Integer read GetItemSize;
   end;
 
 {$EndRegion}
@@ -128,7 +142,7 @@ type
     PsgTeMetaList = ^TsgTeMetaList;
     TAssignTuple = procedure(Dest, Value: Pointer) of object;
   private
-    FSize: Cardinal;
+    FSize: Integer;
     FElements: TsgTeMetaList;
     FOnFree: TFreeProc;
     FAssignTuple: TAssignTuple;
@@ -138,7 +152,7 @@ type
     // Add tuple element
     procedure AddElement(meta: PsgTupleElementMeta; Allign: Boolean);
     procedure AddTe<T>(Allign: Boolean);
-    procedure Init(Count: Cardinal; OnFree: TFreeProc);
+    procedure Init(Count: Integer; OnFree: TFreeProc);
   public
     procedure MakePair<T1, T2>(OnFree: TFreeProc = nil;
       Allign: Boolean = True);
@@ -154,15 +168,15 @@ type
     // Insert metadata for the tuple element at the start of tuple.
     procedure Insert<T>(OnFree: TFreeProc = nil; Allign: Boolean = True);
     // Return a reference to the meta element of the tuple
-    function Get(Index: Cardinal): PsgTupleElementMeta; inline;
+    function Get(Index: Integer): PsgTupleElementMeta; inline;
     // Assign tuple
     property Assign: TAssignTuple read FAssignTuple;
     // Memory size of all elements
-    property Size: Cardinal read FSize;
+    property Size: Integer read FSize;
     // Number of elements
-    property Count: Cardinal read FElements.FList.FCount;
+    property Count: Integer read FElements.FList.FCount;
     // meta elements of the tuple
-    property Elements[Index: Cardinal]: PsgTupleElementMeta read Get;
+    property Elements[Index: Integer]: PsgTupleElementMeta read Get;
   end;
 
 {$EndRegion}
@@ -209,18 +223,18 @@ type
   TsgTuples = record
   private
     FRegion: PUnbrokenRegion;
-    FCount: Cardinal;
+    FCount: Integer;
     FTupleMeta: PsgTupleMeta;
-    function GetItem(Index: Cardinal): PsgTuple;
+    function GetItem(Index: Integer): PsgTuple;
     procedure CheckCapacity(NewCapacity: Integer); inline;
-    procedure SetCount(NewCount: Cardinal);
+    procedure SetCount(NewCount: Integer);
   public
-    procedure Init(const tupleMeta: TsgTupleMeta; Capacity: Cardinal;
+    procedure Init(const tupleMeta: TsgTupleMeta; Capacity: Integer;
       Flags: TRegionFlagSet = []);
     procedure Free;
     function Add: PsgTuple;
-    property Count: Cardinal read FCount write SetCount;
-    property Items[Index: Cardinal]: PsgTuple read GetItem; default;
+    property Count: Integer read FCount write SetCount;
+    property Items[Index: Integer]: PsgTuple read GetItem; default;
   end;
 
 {$EndRegion}
@@ -1099,6 +1113,9 @@ type
     function MaxNode(t: PNode): PNode;
     // Find min node
     function MinNode(t: PNode): PNode;
+    // At returns node at given index
+    function Next(d: PNode): PNode;
+    function Prev(d: PNode): PNode;
     // Returns root node
     property root: PNode read Froot;
     // Returns the number of elements
@@ -1116,9 +1133,9 @@ type
     FRegion: TMemoryRegion;
     FMemoryManager: TsgMemoryManager;
     FHandleManager: TsgHandleManager;
-    FSizes: array [TsgHandleManager.TIndex] of Cardinal;
+    FSizes: array [TsgHandleManager.TIndex] of Integer;
     function GetMeta: PsgItemMeta; inline;
-    function GetItemSize: Cardinal; inline;
+    function GetItemSize: Integer; inline;
     procedure ClearManagedTypes(const descr: TMemoryDescriptor);
     procedure FreeUsed(h: hCollection);
   public
@@ -1131,8 +1148,8 @@ type
     // Return memory to heap
     procedure FreeMem(var descr: TMemoryDescriptor);
     // Reallocate memory for collection items
-    procedure Realloc(var descr: TMemoryDescriptor; Count: Cardinal);
-    property ItemSize: Cardinal read GetItemSize;
+    procedure Realloc(var descr: TMemoryDescriptor; Count: Integer);
+    property ItemSize: Integer read GetItemSize;
     property Meta: PsgItemMeta read GetMeta;
   end;
 
@@ -1147,16 +1164,16 @@ type
     TSharedData = record
       Meta: TsgItemMeta;
       Region: TSharedRegion;
-      List: TsgArrayHelper;
+      List: TSlotArray;
     end;
     TMetaList = array [TRegionId] of TSharedData;
   private
     FMetaList: TMetaList;
     // Init metadata for Tuple meta region
     procedure InitTupleMeta(var meta: TsgItemMeta;
-      ItemSize: Cardinal; Flags: TRegionFlagSet);
+      ItemSize: Integer; Flags: TRegionFlagSet);
     // Сreate ArrayHelper from shared regions
-    function CreateArrayHelper(Capacity: Cardinal): PsgArrayHelper;
+    function CreateArrayHelper(Capacity: Integer): PsgArrayHelper;
   public
     constructor Create;
     destructor Destroy; override;
@@ -1170,14 +1187,14 @@ type
     function CreateTupleMeta: PsgTupleMeta;
 
     // Сreate TArray<TsgTupleElementMeta>
-    procedure CreateTeMetas(Count: Cardinal;
+    procedure CreateTeMetas(Count: Integer;
       var List: TsgTupleMeta.TsgTeMetaList);
 
     // Return shared region
     function GetShareRegion(id: TRegionId): PSharedRegion;
 
     // Factory methods to create array from shared regions
-    procedure CreateArray<T>(Capacity: Cardinal; var Value: TsgArray<T>);
+    procedure CreateArray<T>(Capacity: Integer; var Value: TsgArray<T>);
   end;
 
 {$EndRegion}
@@ -1330,7 +1347,7 @@ end;
 
 {$Region 'TsgArrayHelper: Generic Array'}
 
-procedure TsgArrayHelper.Init(Region: PSharedRegion; Capacity: Cardinal);
+procedure TsgArrayHelper.Init(Region: PSharedRegion; Capacity: Integer);
 begin
   FRegion := Region;
   FCount := 0;
@@ -1345,13 +1362,13 @@ end;
 
 procedure TsgArrayHelper.Grow;
 var
-  NewCapacity: Cardinal;
+  NewCapacity: Integer;
 begin
   NewCapacity := GrowCollection(FDesc.Count, FCount + 1);
   SetCapacity(NewCapacity);
 end;
 
-procedure TsgArrayHelper.SetCapacity(NewCapacity: Cardinal);
+procedure TsgArrayHelper.SetCapacity(NewCapacity: Integer);
 begin
   if NewCapacity < FDesc.Count then
     raise EsgError.Create(EsgError.CapacityError, NewCapacity);
@@ -1359,7 +1376,7 @@ begin
     FRegion.Realloc(FDesc, NewCapacity);
 end;
 
-procedure TsgArrayHelper.SetCount(NewCount: Cardinal);
+procedure TsgArrayHelper.SetCount(NewCount: Integer);
 begin
   if NewCount <> FCount then
   begin
@@ -1377,7 +1394,7 @@ begin
   Inc(FCount);
 end;
 
-function TsgArrayHelper.Insert(Index: Cardinal): PByte;
+function TsgArrayHelper.Insert(Index: Integer): PByte;
 begin
   if FCount = FDesc.Count then
     Grow;
@@ -1387,19 +1404,69 @@ begin
   Inc(FCount);
 end;
 
-function TsgArrayHelper.GetItem(Index: Cardinal): PByte;
+function TsgArrayHelper.GetItem(Index: Integer): PByte;
 begin
   Result := FDesc.Items + FRegion.ItemSize * Index;
+end;
+
+procedure TSlotArray.Init(Arena: PArena; Meta: PsgItemMeta; Capacity: Integer);
+begin
+  FRegion.Init(Meta, Capacity);
+  if Arena <> nil then
+    FRegion.UseModelArena;
+  if Capacity > 0 then
+    FRegion.IncreaseCapacity(Capacity);
+  FCount := 0;
+end;
+
+procedure TSlotArray.Free;
+begin
+  FRegion.Free;
+  FCount := 0;
+end;
+
+function TSlotArray.Add: PByte;
+begin
+  while FCount >= FRegion.Capacity do
+    FRegion.IncreaseCapacity(FCount + 1);
+  Result := FRegion.GetItemPtr(FCount);
+  if Result = nil then
+    raise EsgError.Create(EsgError.NotEnoughMemory);
+  FRegion.OccupyIndex(FCount);
+  Inc(FCount);
+end;
+
+function TSlotArray.Insert(Index: Integer): PByte;
+var
+  i: Integer;
+begin
+  Add;
+  for i := FCount - 1 downto Index + 1 do
+    FRegion.AssignItem(FRegion.Meta, FRegion.GetItemPtr(i), FRegion.GetItemPtr(i - 1));
+  Result := FRegion.GetItemPtr(Index);
+end;
+
+function TSlotArray.GetItem(Index: Integer): PByte;
+begin
+  Result := FRegion.GetItemPtr(Index);
+end;
+
+procedure TSlotArray.SetCount(NewCount: Integer);
+begin
+  while FCount < NewCount do
+    Add;
+  if NewCount < FCount then
+    FCount := NewCount;
 end;
 
 {$EndRegion}
 
 {$Region 'TsgArray<T>: Generic Array'}
 
-procedure TsgArray<T>.Init(Region: PSharedRegion; Capacity: Cardinal);
+procedure TsgArray<T>.Init(Region: PSharedRegion; Capacity: Integer);
 begin
   Check(Region.Meta.TypeInfo = System.TypeInfo(T));
-  FList.Init(Region, Capacity);
+  FList.Init(nil, Region.Meta, Capacity);
 end;
 
 procedure TsgArray<T>.Free;
@@ -1407,17 +1474,17 @@ begin
   FList.Free;
 end;
 
-function TsgArray<T>.GetItem(Index: Cardinal): PItem;
+function TsgArray<T>.GetItem(Index: Integer): PItem;
 begin
   Result := PItem(FList.GetItem(Index));
 end;
 
-procedure TsgArray<T>.SetCount(NewCount: Cardinal);
+procedure TsgArray<T>.SetCount(NewCount: Integer);
 begin
   FList.SetCount(NewCount);
 end;
 
-function TsgArray<T>.Insert(Index: Cardinal): PItem;
+function TsgArray<T>.Insert(Index: Integer): PItem;
 begin
   Result := PItem(FList.Insert(Index));
 end;
@@ -1437,9 +1504,9 @@ begin
   Meta.Init<T>;
 end;
 
-function TsgTupleElementMeta.NextTupleOffset(Allign: Boolean): Cardinal;
+function TsgTupleElementMeta.NextTupleOffset(Allign: Boolean): Integer;
 var
-  n: Cardinal;
+  n: Integer;
 begin
   n := FMeta.ItemSize;
   if Allign then
@@ -1457,7 +1524,7 @@ begin
   Result := FMeta.AssignItem;
 end;
 
-function TsgTupleElementMeta.GetItemSize: Cardinal;
+function TsgTupleElementMeta.GetItemSize: Integer;
 begin
   Result := FMeta.ItemSize;
 end;
@@ -1471,14 +1538,14 @@ end;
 
 {$Region 'TsgTupleMeta'}
 
-procedure TsgTupleMeta.Init(Count: Cardinal; OnFree: TFreeProc);
+procedure TsgTupleMeta.Init(Count: Integer; OnFree: TFreeProc);
 begin
   FillChar(Self, sizeof(TsgTupleMeta), 0);
   SysCtx.CreateTeMetas(Count, FElements);
   FOnFree := OnFree;
 end;
 
-function TsgTupleMeta.Get(Index: Cardinal): PsgTupleElementMeta;
+function TsgTupleMeta.Get(Index: Integer): PsgTupleElementMeta;
 begin
   Result := FElements.GetItem(Index);
 end;
@@ -1568,7 +1635,7 @@ end;
 procedure TsgTupleMeta.Cat(const Tuple: TsgTupleMeta; OnFree: TFreeProc;
   Allign: Boolean);
 var
-  i: Cardinal;
+  i: Integer;
 begin
   FOnFree := OnFree;
   for i := 0 to Tuple.Count - 1 do
@@ -1673,7 +1740,7 @@ begin
   end;
 end;
 
-procedure TsgTuples.Init(const tupleMeta: TsgTupleMeta; Capacity: Cardinal;
+procedure TsgTuples.Init(const tupleMeta: TsgTupleMeta; Capacity: Integer;
   Flags: TRegionFlagSet);
 var
   i: Integer;
@@ -1707,7 +1774,7 @@ begin
   FRegion.Free;
 end;
 
-procedure TsgTuples.SetCount(NewCount: Cardinal);
+procedure TsgTuples.SetCount(NewCount: Integer);
 begin
   if NewCount <> FCount then
   begin
@@ -1721,7 +1788,7 @@ begin
 
 end;
 
-function TsgTuples.GetItem(Index: Cardinal): PsgTuple;
+function TsgTuples.GetItem(Index: Integer): PsgTuple;
 begin
   Result := FRegion.GetItemPtr(Index);
 end;
@@ -1751,7 +1818,7 @@ end;
 function TsgListHelper.TEnumerator.MoveNext: Boolean;
 begin
   Inc(FIndex);
-  Result := Cardinal(FIndex) < Cardinal(FList.GetCount);
+  Result := FIndex < FList.GetCount;
 end;
 
 {$EndRegion}
@@ -1847,27 +1914,18 @@ end;
 
 procedure TsgListHelper.Exchange(Index1, Index2: Integer);
 var
-  ItemSize: Integer;
-  DTemp: PByte;
-  PTemp: PByte;
-  Items: Pointer;
-  STemp: array [0..255] of Byte;
+  tmp: Pointer;
+  p1, p2: Pointer;
 begin
-  ItemSize := FRegion.Meta.ItemSize;
-  DTemp := nil;
-  PTemp := @STemp[0];
-  Items := FRegion.GetItemPtr(0);
+  p1 := FRegion.GetItemPtr(Index1);
+  p2 := FRegion.GetItemPtr(Index2);
+  tmp := AllocMem(FRegion.ItemSize);
   try
-    if ItemSize > sizeof(STemp) then
-    begin
-      GetMem(DTemp, ItemSize);
-      PTemp := DTemp;
-    end;
-    Move(PByte(Items)[Index1 * ItemSize], PTemp[0], ItemSize);
-    Move(PByte(Items)[Index2 * ItemSize], PByte(Items)[Index1 * ItemSize], ItemSize);
-    Move(PTemp[0], PByte(Items)[Index2 * ItemSize], ItemSize);
+    FRegion.AssignItem(tmp, p1);
+    FRegion.AssignItem(p1, p2);
+    FRegion.AssignItem(p2, tmp);
   finally
-    FreeMem(DTemp);
+    FreeMem(tmp);
   end;
 end;
 
@@ -1915,7 +1973,7 @@ end;
 
 function TsgListHelper.GetItems: PByte;
 begin
-  Result := FRegion.GetItems;
+  Result := FRegion.GetItemPtr(0);
 end;
 
 function TsgListHelper.Compare(const Left, Right): Boolean;
@@ -2007,9 +2065,11 @@ begin
 end;
 
 function TsgList<T>.GetItem(Index: Integer): T;
+type
+  PT = ^T;
 begin
   CheckIndex(Index, FListHelper.GetCount);
-  Result := GetItems[Index];
+  Result := PT(FListHelper.GetPtr(Index))^;
 end;
 
 function TsgList<T>.GetItems: PItems;
@@ -2280,26 +2340,41 @@ end;
 function TsgPointerList.IndexOf(Item: Pointer): Integer;
 var
   i: Integer;
-  p: PPointer;
 begin
-  p := PPointer(FListRegion.GetItems);
   for i := 0 to Count - 1 do
-  begin
-    if p^ = Item then
+    if PPointer(FListRegion.GetItemPtr(i))^ = Item then
       exit(i);
-    Inc(p);
-  end;
   Result := -1;
 end;
 
 procedure TsgPointerList.Sort(Compare: TListSortCompare);
+
+  procedure SortRange(L, R: Integer);
+  var
+    I, J: Integer;
+    Pivot: Pointer;
+  begin
+    if L >= R then exit;
+    I := L;
+    J := R;
+    Pivot := PPointer(FListRegion.GetItemPtr(L + (R - L) shr 1))^;
+    repeat
+      while Compare(PPointer(FListRegion.GetItemPtr(I))^, Pivot) < 0 do Inc(I);
+      while Compare(PPointer(FListRegion.GetItemPtr(J))^, Pivot) > 0 do Dec(J);
+      if I <= J then
+      begin
+        Exchange(I, J);
+        Inc(I);
+        Dec(J);
+      end;
+    until I > J;
+    if L < J then SortRange(L, J);
+    if I < R then SortRange(I, R);
+  end;
+
 begin
   if Count > 1 then
-    QuickSort(PsgPointers(FListRegion.GetItems), 0, Count - 1,
-      function(Item1, Item2: Pointer): Integer
-      begin
-        Result := Compare(Item1, Item2);
-      end);
+    SortRange(0, Count - 1);
 end;
 
 procedure TsgPointerList.Reverse;
@@ -3013,7 +3088,10 @@ end;
 
 function TsgLinkedList<T>.TIterator.Bol: Boolean;
 begin
-  Result := (Item = nil) or (Item.Link.next = nil);
+  // Bol is a loop terminator: true one step before the first item (nil)
+  // and on the self-linked sentinel of an empty list.
+  Result := (Item = nil) or
+    (NativeUInt(Item.Link.prev) = NativeUInt(Item));
 end;
 
 {$EndRegion}
@@ -3263,7 +3341,7 @@ var
   eidx: Integer;
   p: PCollision;
 begin
-  eidx := FHasher.GetHash(key) mod FEntries.Count;
+  eidx := Integer(FHasher.GetHash(key) mod Cardinal(FEntries.Count));
   p := PCollision(FEntries.GetItemPtr(eidx));
   while p <> nil do
   begin
@@ -3283,12 +3361,12 @@ var
   entry: pEntry;
   p, n: PCollision;
 begin
-  eidx := FHasher.GetHash(pair) mod FEntries.Count;
+  eidx := Integer(FHasher.GetHash(pair) mod Cardinal(FEntries.Count));
   entry := FEntries.GetItemPtr(eidx);
   p := entry.root;
   while p <> nil do
   begin
-    if FHasher.Equals(@pair, p.GetPairRef) then
+    if FHasher.Equals(pair, p.GetPairRef) then
       exit(p.GetPairRef);
     p := p.Next;
   end;
@@ -3306,12 +3384,12 @@ var
   entry: pEntry;
   p, n: PCollision;
 begin
-  eidx := FHasher.GetHash(pair) mod FEntries.Count;
+  eidx := Integer(FHasher.GetHash(pair) mod Cardinal(FEntries.Count));
   entry := FEntries.GetItemPtr(eidx);
   p := entry.root;
   while p <> nil do
   begin
-    if FHasher.Equals(@pair, p.GetPairRef) then
+    if FHasher.Equals(pair, p.GetPairRef) then
     begin
       FPair.Assign(p.GetPairRef, pair);
       exit(p.GetPairRef);
@@ -4142,15 +4220,81 @@ begin
   Result := nil;
 end;
 
+function TSplayTree<Key>.Next(d: PNode): PNode;
+var
+  root, successor: PNode;
+  cmp: Integer;
+begin
+  if d = nil then // empty nodes not allowed
+    exit(nil);
+  successor := nil;
+  root := Self.root;
+  if d.right <> nil then
+  begin
+    successor := d.right;
+    while successor.left <> nil do
+      successor := successor.left;
+    exit(successor);
+  end;
+  while root <> nil do
+  begin
+    cmp := meta.comparator(d.k, root.k);
+    if cmp = 0 then
+      break
+    else if cmp < 0 then
+    begin
+      successor := root;
+      root := root.left;
+    end
+    else
+      root := root.right;
+  end;
+  Result := successor;
+end;
+
+function TSplayTree<Key>.Prev(d: PNode): PNode;
+var
+  root, predecessor: PNode;
+  cmp: Integer;
+begin
+  if d = nil then // empty nodes not allowed
+    exit(nil);
+  predecessor := nil;
+  root := Self.root;
+  if d.left <> nil then
+  begin
+    predecessor := d.left;
+    while predecessor.right <> nil do
+      predecessor := predecessor.right;
+    Result := predecessor
+  end;
+  while root <> nil do
+  begin
+    cmp := meta.comparator(d.k, root.k);
+    if cmp = 0 then
+      break
+    else if cmp < 0 then
+      root := root.left
+    else
+    begin
+      predecessor := root;
+      root := root.right;
+    end;
+  end;
+  Result := predecessor;
+end;
+
 {$EndRegion}
 
 {$Region 'TSharedRegion'}
 
 procedure TSharedRegion.Init(Meta: PsgItemMeta; Capacity: Cardinal);
+const
+  BlockSize = 4096;
 var
   Heap: Pointer;
 begin
-  FRegion.Init(Meta, 4096);
+  FRegion.Init(Meta, BlockSize);
   Heap := FRegion.IncreaseCapacity(Capacity);
   FMemoryManager.Init(Heap, Capacity * FRegion.ItemSize);
   FHandleManager.Init(RegionHandle);
@@ -4193,7 +4337,7 @@ end;
 procedure TSharedRegion.ClearManagedTypes(const descr: TMemoryDescriptor);
 var
   p: PByte;
-  n: Cardinal;
+  n: Integer;
 begin
   n := descr.Count;
   p := descr.Items;
@@ -4205,7 +4349,7 @@ begin
   end;
 end;
 
-procedure TSharedRegion.Realloc(var descr: TMemoryDescriptor; Count: Cardinal);
+procedure TSharedRegion.Realloc(var descr: TMemoryDescriptor; Count: Integer);
 var
   p: Pointer;
 begin
@@ -4217,7 +4361,7 @@ begin
   descr.Count := Count;
 end;
 
-function TSharedRegion.GetItemSize: Cardinal;
+function TSharedRegion.GetItemSize: Integer;
 begin
   Result := FRegion.Meta.ItemSize;
 end;
@@ -4318,7 +4462,7 @@ begin
       rSharedRegion: dt.Meta.Init<TsgArrayHelper>;
     end;
     dt.Region.Init(@dt.Meta, 65536);
-    dt.List.Init(@dt.Region, 4096);
+    dt.List.Init(nil, @dt.Meta, 256);
   end;
 end;
 
@@ -4337,7 +4481,7 @@ begin
 end;
 
 procedure TsgSystemContext.InitTupleMeta(var meta: TsgItemMeta;
-  ItemSize: Cardinal; Flags: TRegionFlagSet);
+  ItemSize: Integer; Flags: TRegionFlagSet);
 begin
   if rfSegmented in Flags then
     meta.h.Segmented := True;
@@ -4373,21 +4517,21 @@ begin
   Result := PsgTupleMeta(FMetaList[rTupleMeta].List.Add);
 end;
 
-procedure TsgSystemContext.CreateTeMetas(Count: Cardinal;
+procedure TsgSystemContext.CreateTeMetas(Count: Integer;
   var List: TsgTupleMeta.TsgTeMetaList);
 begin
   List.Init(@FMetaList[rTeMeta].Region, Count);
 end;
 
-function TsgSystemContext.CreateArrayHelper(Capacity: Cardinal): PsgArrayHelper;
+function TsgSystemContext.CreateArrayHelper(Capacity: Integer): PsgArrayHelper;
 begin
   Result := PsgArrayHelper(FMetaList[rSharedRegion].List.Add);
   Result.Init(@FMetaList[rSharedRegion].Region, Capacity);
 end;
 
-procedure TsgSystemContext.CreateArray<T>(Capacity: Cardinal; var Value: TsgArray<T>);
+procedure TsgSystemContext.CreateArray<T>(Capacity: Integer; var Value: TsgArray<T>);
 begin
-  Value.FList := CreateArrayHelper(Capacity)^;
+  Value.FList.Init(nil, CreateMeta<T>, Capacity);
 end;
 
 {$EndRegion}
