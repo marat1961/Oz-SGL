@@ -105,7 +105,6 @@
         <DelphiCompile Include="$(MainSource)">
             <MainSource>MainSource</MainSource>
         </DelphiCompile>
-        <DCCReference Include="..\src\Oz.SGL.Heap.pas"/>
         <DCCReference Include="..\src\Oz.SGL.Collections.pas"/>
         <DCCReference Include="..\src\Oz.SGL.HandleManager.pas"/>
         <DCCReference Include="..\src\Oz.SGL.Hash.pas"/>

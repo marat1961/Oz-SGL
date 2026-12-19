@@ -1,18 +1,6 @@
-﻿(* Standard Generic Library (SGL) for Pascal
- * Copyright (c) 2020, 2023 Marat Shaimardanov
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *      http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- *)
+﻿// Standard Generic Library (SGL) for Pascal
+// Copyright (c) 2020, 2026 Marat Shaimardanov
+// SPDX-License-Identifier: Apache-2.0
 
 unit Oz.SGL.Collections;
 
@@ -290,7 +278,7 @@ type
     procedure SetItem(Index: Integer; const Value: T);
     procedure SetCount(Value: Integer); inline;
   public
-    constructor From(Meta: PsgItemMeta; Capacity: Integer);
+    constructor From(Meta: PsgItemMeta; Capacity: Integer = 256);
     procedure Free; inline;
     procedure Clear; inline;
     function Add(const Value: T): Integer; overload;
@@ -1124,6 +1112,127 @@ type
 
 {$EndRegion}
 
+{$Region 'TsgId, TsgEntry'}
+
+  TsgId = record
+    v: Cardinal;
+  end;
+
+  PsgEntry = ^TsgEntry;
+  TsgEntry = record
+    tag: Integer; // the tag field is at the beginning and has a zero offset
+    h: TsgId;     // if there is a 'h' field it is right after the 'tag' field
+  end;
+
+{$EndRegion}
+
+{$Region 'TsgTaggedList<T: record>: Tagged list of values'}
+
+  TsgTaggedList<T: record> = record
+  public type
+    PItem = ^T;
+  private
+    FList: TsgPointerList;
+    function Get(Index: Integer): PItem;
+    procedure Put(Index: Integer; Item: PItem);
+    function GetCount: Integer;
+    procedure SetCount(Value: Integer);
+  public
+    procedure Init(var Meta: PsgItemMeta);
+    procedure Free;
+    procedure Clear; inline;
+    // Return a pointer to the first item
+    function First: PItem; inline;
+    // Return a pointer to the last item
+    function Last: PItem; inline;
+    // Return the next item
+    function NextAfter(prev: PItem): PItem; inline;
+    // Add item
+    function Add(Item: PItem): Integer; inline;
+    // Insert item at the beginning
+    procedure AddToBeginning(Item: PItem);
+    procedure Insert(Index: Integer; Item: PItem); inline;
+    procedure Delete(Index: Integer); inline;
+    procedure Exchange(Index1, Index2: Integer); inline;
+    function IndexOf(Item: PItem): Integer; inline;
+    procedure Assign(const Source: TsgTaggedList<T>);
+    procedure Sort(Compare: TListSortCompare); inline;
+    procedure Reverse; inline;
+    procedure ClearTags;
+    procedure RemoveTagged;
+    function FindByTag(tag: Integer): PItem;
+    function IsEmpty: Boolean; inline;
+    property Count: Integer read GetCount write SetCount;
+    property Items[Index: Integer]: PItem read Get write Put;
+    property List: TsgPointerList read FList;
+  end;
+
+{$EndRegion}
+
+{$Region 'TsgIdList<T>: Dictionary with an integer key based on a list'}
+
+  TsgIdList<T: record> = record
+  public type
+    PItem = ^T;
+  private
+    FList: TsgPointerList;
+    function Get(Index: Integer): PItem;
+    procedure Put(Index: Integer; Item: PItem);
+    function GetCount: Integer;
+  public
+    constructor From(var Meta: PsgItemMeta; OnFree: TFreeProc);
+    procedure Free; inline;
+    procedure Clear; inline;
+    function MaximumId: Cardinal;
+    function IndexOf(id: Cardinal): Integer;
+    function Add(Item: PItem): Integer; overload;
+    function Add(id: Cardinal): PItem; overload;
+    procedure Delete(Index: Integer); inline;
+    procedure Assign(const Source: TsgIdList<T>);
+    procedure ClearTags;
+    procedure RemoveTagged;
+    function FindByTag(tag: Integer): PItem;
+    function AddAndAssignId(item: PItem): Cardinal;
+    function FindById(id: Cardinal): PItem;
+    function FindByIdNoOops(id: Cardinal): PItem;
+    procedure RemoveById(id: Cardinal);
+    function IsEmpty: Boolean; inline;
+    property Count: Integer read GetCount;
+    property Items[Index: Integer]: PItem read Get write Put;
+    property List: TsgPointerList read FList;
+  end;
+
+{$EndRegion}
+
+{$Region 'TsgIdMap<T>: Dictionary with an integer key based on 2-3 trees'}
+
+  TsgIdMap<T: record> = record
+  public type
+    PItem = ^T;
+  private
+    FMap: TsgMap<Cardinal, T>;
+    FOnFree: TFreeProc;
+  public
+    constructor From(OnFree: TFreeProc; MaxId: Cardinal = 0);
+    procedure Free; inline;
+    procedure Clear; inline;
+    function Add(id: Cardinal): PItem;
+    function Get(id: Cardinal): PItem;
+    procedure Put(id: Cardinal; Item: PItem);
+    property Items[id: Cardinal]: PItem read Get write Put;
+    property Map: TsgMap<Cardinal, T> read FMap;
+  end;
+
+  TsgIdMapFreeVisitor<T: record> = class
+  private
+    FOnFree: TFreeProc;
+  public
+    constructor Create(OnFree: TFreeProc);
+    procedure Visit(p: TsgMapIterator<Cardinal, T>.PNode);
+  end;
+
+{$EndRegion}
+
 {$Region 'TSharedRegion: Shared typed memory region'}
 
   TSharedRegion = record
@@ -1229,6 +1338,8 @@ type
 // Quick sort
 procedure QuickSort(List: PsgPointers; L, R: Integer; SCompare: TListSortCompareFunc);
 
+function IdCompare(a, b: Pointer): Integer;
+
 {$EndRegion}
 
 var
@@ -1238,6 +1349,17 @@ var
 implementation
 
 {$Region 'Subroutines'}
+
+function IdCompare(a, b: Pointer): Integer;
+type PCardinal = ^Cardinal;
+begin
+  if PCardinal(a)^ = PCardinal(b)^ then
+    Result := 0
+  else if PCardinal(a)^ < PCardinal(b)^ then
+    Result := -1
+  else
+    Result := 1;
+end;
 
 procedure Swap(var i, j: Double);
 var
@@ -2231,7 +2353,7 @@ end;
 
 function TsgPointerList.TEnumerator.GetCurrent: Pointer;
 begin
-  Result := PPointer(FPointers.Get(FIndex))^;
+  Result := FPointers.Get(FIndex);
 end;
 
 function TsgPointerList.TEnumerator.MoveNext: Boolean;
@@ -2279,20 +2401,23 @@ begin
 end;
 
 function TsgPointerList.NextAfter(prev: Pointer): Pointer;
+var
+  i: Integer;
 begin
   if prev = nil then
-    Result := nil
-  else if prev = Get(Count - 1) then
-    Result := nil
-  else
-    Result := Pointer(NativeUInt(prev) + NativeUInt(FItemsRegion.ItemSize));
+    exit(nil);
+  for i := 0 to Count - 2 do
+    if Get(i) = prev then
+      exit(Get(i + 1));
+  Result := nil;
 end;
 
 procedure TsgPointerList.Assign(const Source: TsgPointerList);
 var
   i: Integer;
 begin
-  Count := 0;
+  if @Source = @Self then exit;
+  Clear;
   for i := 0 to Source.Count - 1 do
     Add(Source.Get(i));
 end;
@@ -2393,7 +2518,7 @@ end;
 
 function TsgPointerList.Get(Index: Integer): Pointer;
 begin
-  Result := FListRegion.GetItemPtr(Index);
+  Result := PPointer(FListRegion.GetItemPtr(Index))^;
 end;
 
 procedure TsgPointerList.Put(Index: Integer; Item: Pointer);
@@ -2522,7 +2647,8 @@ procedure TsgRecordList<T>.Assign(const Source: TsgRecordList<T>);
 var
   i: Integer;
 begin
-  Count := 0;
+  if @Source = @Self then exit;
+  Clear;
   for i := 0 to Source.Count - 1 do
     Add(Source.Items[i]);
 end;
@@ -2539,7 +2665,7 @@ end;
 
 function TsgRecordList<T>.Get(Index: Integer): PItem;
 begin
-  Result := PItem(FList.Get(Index)^);
+  Result := PItem(FList.Get(Index));
 end;
 
 function TsgRecordList<T>.GetEnumerator: TEnumerator;
@@ -3838,16 +3964,21 @@ end;
 function TsgMap<Key, T>.Emplace(const k: Key): PNode;
 var
   prm: TsgCustomTree.TParams;
+  p: TsgTreeIterator.PNode;
 begin
+  p := tree.Get(@k);
+  if p <> tree.Ends then
+    exit(PNode(p));
   prm.Init(TsgTreeAction.taInsertEmpty, @k);
   tree.Search(tree.root, prm);
   Result := PNode(prm.node);
   Result.k := k;
+  Result.v := Default(T);
 end;
 
 procedure TsgMap<Key, T>.InsertOrAssign(const pair: TsgPair<Key, T>);
 begin
-  tree.Insert(@pair);
+  tree.InsertOrAssign(@pair);
 end;
 
 function TsgMap<Key, T>.Ends: PNode;
@@ -3877,7 +4008,7 @@ var
 begin
   pair.Key := index;
   pair.Value := Value^;
-  tree.Insert(@pair);
+  tree.InsertOrAssign(@pair);
 end;
 
 procedure TsgMap<Key, T>.UpdateValue(pnd: TsgCustomTree.PNode; pval: Pointer);
@@ -4282,6 +4413,395 @@ begin
     end;
   end;
   Result := predecessor;
+end;
+
+{$EndRegion}
+
+{$Region 'TsgTaggedList<T>'}
+
+procedure TsgTaggedList<T>.Init(var Meta: PsgItemMeta);
+begin
+  Meta := SysCtx.CreateMeta<T>(nil);
+  FList := TsgPointerList.From(Meta);
+end;
+
+procedure TsgTaggedList<T>.Free;
+begin
+  FList.Free;
+end;
+
+procedure TsgTaggedList<T>.Clear;
+begin
+  FList.Clear;
+end;
+
+function TsgTaggedList<T>.First: PItem;
+begin
+  Result := FList.First;
+end;
+
+function TsgTaggedList<T>.Last: PItem;
+begin
+  Result := FList.Last;
+end;
+
+function TsgTaggedList<T>.NextAfter(prev: PItem): PItem;
+begin
+  Result := FList.NextAfter(prev);
+end;
+
+function TsgTaggedList<T>.Add(Item: PItem): Integer;
+begin
+  Result := FList.Add(Item);
+end;
+
+procedure TsgTaggedList<T>.Insert(Index: Integer; Item: PItem);
+begin
+  FList.Insert(Index, Item);
+end;
+
+procedure TsgTaggedList<T>.AddToBeginning(Item: PItem);
+begin
+  FList.Insert(0, Item);
+end;
+
+procedure TsgTaggedList<T>.Delete(Index: Integer);
+begin
+  FList.Delete(Index);
+end;
+
+procedure TsgTaggedList<T>.Exchange(Index1, Index2: Integer);
+begin
+  FList.Exchange(Index1, Index2);
+end;
+
+function TsgTaggedList<T>.IndexOf(Item: PItem): Integer;
+begin
+  Result := FList.IndexOf(Item);
+end;
+
+procedure TsgTaggedList<T>.Assign(const Source: TsgTaggedList<T>);
+var i: Integer;
+begin
+  if @Source = @Self then exit;
+  Clear;
+  for i := 0 to Source.Count - 1 do
+    Add(Source.Items[i]);
+end;
+
+procedure TsgTaggedList<T>.Sort(Compare: TListSortCompare);
+begin
+  FList.Sort(Compare);
+end;
+
+procedure TsgTaggedList<T>.Reverse;
+begin
+  FList.Reverse;
+end;
+
+procedure TsgTaggedList<T>.ClearTags;
+begin
+  FList.TraverseBy(
+    function(Item: Pointer): Boolean
+    begin
+      PsgEntry(Item).tag := 0;
+      Result := False;
+    end);
+end;
+
+procedure TsgTaggedList<T>.RemoveTagged;
+begin
+  FList.RemoveBy(
+    function(Item: Pointer): Boolean
+    begin
+      Result := PsgEntry(Item).tag <> 0;
+    end);
+end;
+
+function TsgTaggedList<T>.FindByTag(tag: Integer): PItem;
+begin
+  Result := FList.TraverseBy(
+    function(Item: Pointer): Boolean
+    begin
+      Result := PsgEntry(Item).tag = tag;
+    end);
+end;
+
+function TsgTaggedList<T>.IsEmpty: Boolean;
+begin
+  Result := FList.IsEmpty;
+end;
+
+function TsgTaggedList<T>.Get(Index: Integer): PItem;
+begin
+  Result := PItem(FList.Items[Index]);
+end;
+
+procedure TsgTaggedList<T>.Put(Index: Integer; Item: PItem);
+begin
+  FList.Items[Index] := Item;
+end;
+
+function TsgTaggedList<T>.GetCount: Integer;
+begin
+  Result := FList.Count;
+end;
+
+procedure TsgTaggedList<T>.SetCount(Value: Integer);
+begin
+  FList.Count := Value;
+end;
+
+{$EndRegion}
+
+{$Region 'TsgIdList<T> '}
+
+constructor TsgIdList<T>.From(var Meta: PsgItemMeta; OnFree: TFreeProc);
+begin
+  Meta := SysCtx.CreateMeta<T>(OnFree);
+  FList := TsgPointerList.From(Meta);
+end;
+
+procedure TsgIdList<T>.Free;
+begin
+  FList.Free;
+end;
+
+procedure TsgIdList<T>.Clear;
+begin
+  FList.Clear;
+end;
+
+function TsgIdList<T>.IndexOf(id: Cardinal): Integer;
+var
+  l, h, i: Integer;
+  mv: Cardinal;
+begin
+  l := 0;
+  h := Count - 1;
+  while l <= h do
+  begin
+    i := (l + h) div 2;
+    mv := PsgEntry(Get(i)).h.v;
+    if mv > id then
+      h := i - 1
+    else if mv < id then
+      l := i + 1
+    else
+      exit(i);
+  end;
+  Result := -1;
+end;
+
+function TsgIdList<T>.Add(Item: PItem): Integer;
+var
+  l, h, i: Integer;
+  id, mv: Cardinal;
+begin
+  if Count = 0 then
+  begin
+    Result := FList.Add(Item);
+    exit;
+  end;
+  l := 0;
+  h := Count - 1;
+  id := PsgEntry(Item).h.v;
+  while l <= h do
+  begin
+    i := (l + h) div 2;
+    mv := PsgEntry(Get(i)).h.v;
+    Check(mv <> id, 'Handle isn''t unique');
+    if mv > id then
+      h := i - 1
+    else if mv < id then
+      l := i + 1;
+  end;
+  Result := l;
+  FList.Insert(Result, Item);
+end;
+
+function TsgIdList<T>.Add(id: Cardinal): PItem;
+var
+  idx: Integer;
+  Item: T;
+begin
+  idx := IndexOf(id);
+  Check(idx < 0, 'Handle isn''t unique');
+  Item := Default(T);
+  PsgEntry(@Item).h.v := id;
+  idx := Add(@Item);
+  Result := Get(idx);
+end;
+
+procedure TsgIdList<T>.Delete(Index: Integer);
+begin
+  FList.Delete(Index);
+end;
+
+procedure TsgIdList<T>.ClearTags;
+begin
+  FList.TraverseBy(
+    function(Item: Pointer): Boolean
+    begin
+      PsgEntry(Item).tag := 0;
+      Result := False;
+    end);
+end;
+
+procedure TsgIdList<T>.RemoveTagged;
+begin
+  FList.RemoveBy(
+    function(Item: Pointer): Boolean
+    begin
+      Result := PsgEntry(Item).tag <> 0;
+    end);
+end;
+
+function TsgIdList<T>.FindByTag(tag: Integer): PItem;
+begin
+  Result := FList.TraverseBy(
+    function(Item: Pointer): Boolean
+    begin
+      Result := PsgEntry(Item).tag = tag;
+    end);
+end;
+
+function TsgIdList<T>.Get(Index: Integer): PItem;
+begin
+  Result := PItem(FList.Items[Index]);
+end;
+
+procedure TsgIdList<T>.Put(Index: Integer; Item: PItem);
+begin
+  FList.Items[Index] := Item;
+end;
+
+function TsgIdList<T>.GetCount: Integer;
+begin
+  Result := FList.Count;
+end;
+
+function TsgIdList<T>.MaximumId: Cardinal;
+begin
+  if Count = 0 then
+    Result := 0
+  else
+    Result := PsgEntry(Items[Count - 1]).h.v;
+end;
+
+function TsgIdList<T>.AddAndAssignId(item: PItem): Cardinal;
+begin
+  Result := MaximumId + 1;
+  PsgEntry(item).h.v := Result;
+  Add(item);
+end;
+
+procedure TsgIdList<T>.Assign(const Source: TsgIdList<T>);
+var i: Integer;
+begin
+  if @Source = @Self then exit;
+  Clear;
+  for i := 0 to Source.Count - 1 do
+    Add(Source.Items[i]);
+end;
+
+function TsgIdList<T>.FindById(id: Cardinal): PItem;
+begin
+  Result := FindByIdNoOops(id);
+  Check(Result <> nil, Format('FindById(id=%d) error', [id]));
+end;
+
+function TsgIdList<T>.FindByIdNoOops(id: Cardinal): PItem;
+var i: Integer;
+begin
+  i := IndexOf(id);
+  if i < 0 then
+    Result := nil
+  else
+    Result := Get(i);
+end;
+
+procedure TsgIdList<T>.RemoveById(id: Cardinal);
+var i: Integer;
+begin
+  i := IndexOf(id);
+  if i < 0 then exit;
+  FList.Delete(i);
+end;
+
+function TsgIdList<T>.IsEmpty: Boolean;
+begin
+  Result := FList.IsEmpty;
+end;
+
+{$EndRegion}
+
+{$Region 'TsgIdMap<T>'}
+
+constructor TsgIdMapFreeVisitor<T>.Create(OnFree: TFreeProc);
+begin
+  inherited Create;
+  FOnFree := OnFree;
+end;
+
+procedure TsgIdMapFreeVisitor<T>.Visit(p: TsgMapIterator<Cardinal, T>.PNode);
+begin
+  if Assigned(FOnFree) then
+    FOnFree(@p.v);
+end;
+
+constructor TsgIdMap<T>.From(OnFree: TFreeProc; MaxId: Cardinal = 0);
+begin
+  FMap := TsgMap<Cardinal, T>.From(IdCompare, nil);
+  FOnFree := OnFree;
+end;
+
+procedure TsgIdMap<T>.Free;
+var
+  visitor: TsgIdMapFreeVisitor<T>;
+begin
+  if Assigned(FOnFree) then
+  begin
+    visitor := TsgIdMapFreeVisitor<T>.Create(FOnFree);
+    try
+      FMap.Inorder(visitor.Visit);
+    finally
+      visitor.Free;
+    end;
+  end;
+  FMap.Free;
+end;
+
+procedure TsgIdMap<T>.Clear;
+var
+  visitor: TsgIdMapFreeVisitor<T>;
+begin
+  if Assigned(FOnFree) then
+  begin
+    visitor := TsgIdMapFreeVisitor<T>.Create(FOnFree);
+    try
+      FMap.Inorder(visitor.Visit);
+    finally
+      visitor.Free;
+    end;
+  end;
+  FMap.Clear;
+end;
+
+function TsgIdMap<T>.Get(id: Cardinal): PItem;
+begin
+  Result := FMap.Get(id);
+end;
+
+procedure TsgIdMap<T>.Put(id: Cardinal; Item: PItem);
+begin
+  FMap.Put(id, Item);
+end;
+
+function TsgIdMap<T>.Add(id: Cardinal): PItem;
+begin
+  var node := FMap.Emplace(id);
+  Result := @node.v;
 end;
 
 {$EndRegion}

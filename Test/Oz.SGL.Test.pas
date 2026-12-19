@@ -1,18 +1,6 @@
-(* Standard Generic Library (SGL) for Pascal
- * Copyright (c) 2020, 2023 Marat Shaimardanov
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *      http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- *)
+﻿// Standard Generic Library (SGL) for Pascal
+// Copyright (c) 2020, 2026 Marat Shaimardanov
+// SPDX-License-Identifier: Apache-2.0
 
 unit Oz.SGL.Test;
 
@@ -51,13 +39,12 @@ type
 
   PTestRecord = ^TTestRecord;
   TTestRecord = record
-  var
+  strict private class var
+    Meta: PsgItemMeta;
+  public var
     e: TEntry;
     v: Integer;
     s: string;
-  strict private class var
-    Meta: PsgItemMeta;
-  public
     class function GetMeta: PPsgItemMeta; static;
     procedure Init(v, id: Integer);
     function Equals(const r: TTestRecord): Boolean;
@@ -616,6 +603,70 @@ type
   published
     procedure TestFind;
     procedure TestIterator;
+  end;
+
+{$EndRegion}
+
+{$Region 'TestTsgTaggedList'}
+
+  TestTsgTaggedList = class(TTestCase)
+  const
+    ItemsCount = 4000;
+  strict private
+    FsdList: TsgTaggedList<TTestRecord>;
+  public
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestAdd;
+    procedure TestDelete;
+    procedure TestInsert;
+    procedure TestAddToBeginning;
+    procedure TestClearTags;
+    procedure TestRemoveTagged;
+    procedure TestSort;
+  end;
+
+{$EndRegion}
+
+{$Region 'TestTsgIdList'}
+
+  TestTsgIdList = class(TTestCase)
+  strict private
+    FsdList: TsgIdList<TTestRecord>;
+  public
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestAdd;
+    procedure TestDelete;
+    procedure TestFindById;
+    procedure TestFindByIdNoOops;
+    procedure TestRemoveById;
+    procedure TestAssign;
+  end;
+
+{$EndRegion}
+
+{$Region 'TestTsgIdMap'}
+
+  TestTsgIdMap = class(TTestCase)
+  strict private
+    FMap: TsgIdMap<TTestRecord>;
+    FExpected: array of Cardinal;
+    FIndex: Integer;
+    procedure CheckNode(p: TsgMapIterator<Cardinal, TTestRecord>.PNode);
+  public
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestAdd;
+    procedure TestAddExisting;
+    procedure TestPut;
+    procedure TestItems;
+    procedure TestClear;
+    procedure TestOrder;
+    procedure TestOnFree;
   end;
 
 {$EndRegion}
@@ -5333,6 +5384,561 @@ end;
 
 {$EndRegion}
 
+{$Region 'TestTsgTaggedList'}
+
+procedure TestTsgTaggedList.SetUp;
+begin
+  FsdList.Init(TTestRecord.GetMeta^);
+end;
+
+procedure TestTsgTaggedList.TearDown;
+begin
+  FsdList.Free;
+end;
+
+procedure TestTsgTaggedList.TestAdd;
+var
+  i, j: Integer;
+  a, b: TTestRecord;
+  p: PTestRecord;
+begin
+  for i := 1 to ItemsCount do
+  begin
+    a.Init(i, i + 1);
+    a.e.tag := i;
+    FsdList.Add(@a);
+    CheckTrue(FsdList.Count = i);
+    // ������� � ��������� ����������
+    b := FsdList.Items[i - 1]^;
+    CheckTrue(b.v = i);
+    CheckTrue(a.Equals(b));
+    // ��������� ��� ����� ����������� ��������
+    for j := 1 to i do
+    begin
+      a.Init(j, j + 1);
+      a.e.tag := j;
+      p := FsdList.Items[j - 1];
+      CheckTrue(p <> nil);
+      b := p^;
+      CheckTrue(b.v = j);
+      CheckTrue(a.Equals(b));
+    end;
+  end;
+end;
+
+procedure TestTsgTaggedList.TestDelete;
+var
+  v, r: TTestRecord;
+begin
+  CheckTrue(FsdList.Count = 0);
+  v.Init(457, 1);
+  FsdList.Add(@v);
+  r := FsdList.Items[0]^;
+  CheckTrue(r.Equals(v));
+end;
+
+procedure TestTsgTaggedList.TestInsert;
+var
+  i: Integer;
+  v, r: TTestRecord;
+begin
+  CheckTrue(FsdList.Count = 0);
+  for i := 0 to 9999 do
+  begin
+    v.Init(i, i);
+    FsdList.Add(@v);
+    r := FsdList.Items[i]^;
+    CheckTrue(r.Equals(v));
+    if i < 5 then continue;
+    r := FsdList.Items[5]^;
+    v.e.tag := 0;
+    v.e.h.v := 5;
+    v.v := 5;
+    CheckTrue(r.Equals(v));
+  end;
+  CheckTrue(FsdList.Count = 10000);
+  r := FsdList.Items[5]^;
+  v.e.tag := 0;
+  v.e.h.v := 5;
+  v.v := 5;
+  CheckTrue(r.Equals(v));
+  v.e.tag := 123;
+  v.e.h.v := 321;
+  v.v := 789;
+  FsdList.Insert(98, @v);
+  CheckTrue(FsdList.Count = 10001);
+  r := FsdList.Items[98]^;
+  CheckTrue(r.Equals(v));
+end;
+
+procedure TestTsgTaggedList.TestAddToBeginning;
+var
+  i: Integer;
+  v, r: TTestRecord;
+begin
+  CheckTrue(FsdList.Count = 0);
+  for i := 0 to 1000 do
+  begin
+    v.Init(i, i);
+    FsdList.Add(@v);
+    if i < 5 then continue;
+    r := FsdList.Items[5]^;
+    v.e.tag := 0;
+    v.e.h.v := 5;
+    v.v := 5;
+    CheckTrue(r.Equals(v));
+  end;
+  CheckTrue(FsdList.Count = 1001);
+  r := FsdList.Items[500]^;
+  v.e.tag := 0;
+  v.e.h.v := 500;
+  v.v := 500;
+  CheckTrue(r.Equals(v));
+  v.e.tag := 123;
+  v.e.h.v := 32125;
+  v.v := 789;
+  FsdList.AddToBeginning(@v);
+  CheckTrue(FsdList.Count = 1002);
+  r := FsdList.Items[0]^;
+  CheckTrue(r.Equals(v));
+  r := FsdList.Items[FsdList.Count - 1]^;
+  v.e.tag := 0;
+  v.e.h.v := 1000;
+  v.v := 1000;
+  CheckTrue(r.Equals(v));
+end;
+
+procedure TestTsgTaggedList.TestClearTags;
+var
+  i, j, Cnt: Integer;
+  v: TTestRecord;
+begin
+  CheckTrue(FsdList.Count = 0);
+  Cnt := 100;
+  for i := 0 to Cnt - 1 do
+  begin
+    v.Init(i, i);
+    v.e.tag := Ord(Odd(i));
+    FsdList.Add(@v);
+  end;
+  CheckTrue(FsdList.Count = Cnt);
+  j := 0;
+  for i := 0 to Cnt - 1 do
+    if FsdList.Items[i].e.tag <> 0 then
+      Inc(j);
+  CheckTrue(j = Cnt div 2);
+  FsdList.ClearTags;
+  j := 0;
+  for i := 0 to Cnt - 1 do
+    if FsdList.Items[i].e.tag <> 0 then
+      Inc(j);
+  CheckTrue(j = 0);
+end;
+
+procedure TestTsgTaggedList.TestRemoveTagged;
+var
+  i, Cnt: Integer;
+  v: TTestRecord;
+begin
+  CheckTrue(FsdList.Count = 0);
+  Cnt := 1000;
+  for i := 0 to Cnt - 1 do
+  begin
+    v.Init(i, i);
+    v.e.tag := Ord(Odd(i));
+    FsdList.Add(@v);
+  end;
+  CheckTrue(FsdList.Count = Cnt);
+  FsdList.RemoveTagged;
+  CheckTrue(FsdList.Count = Cnt div 2);
+end;
+
+procedure TestTsgTaggedList.TestSort;
+const ItemsCount = 4000;
+var
+  i: Integer;
+  a: TTestRecord;
+begin
+  for i := 1 to ItemsCount do
+  begin
+    a.Init(i, i);
+    FsdList.Add(@a);
+  end;
+  CheckTrue(FsdList.Count = ItemsCount);
+  FsdList.Reverse;
+  FsdList.Sort(Compare);
+  for i := 0 to ItemsCount - 1 do
+  begin
+    a := FsdList.Items[i]^;
+    CheckTrue(a.v = i + 1);
+  end;
+end;
+
+{$EndRegion}
+
+{$Region 'TestTsgIdList'}
+
+procedure TestTsgIdList.SetUp;
+begin
+  FsdList := TsgIdList<TTestRecord>.From(TTestRecord.GetMeta^, nil);
+end;
+
+procedure TestTsgIdList.TearDown;
+begin
+  FsdList.Free;
+end;
+
+procedure TestTsgIdList.TestAdd;
+var
+  Item: TTestRecord;
+  r: PTestRecord;
+begin
+  CheckTrue(FsdList.Count = 0);
+  Item.Init(234, 1);
+  CheckTrue(Item.e.tag = 0);
+  CheckTrue(Item.v = 234);
+  FsdList.Add(@Item);
+  CheckTrue(FsdList.Count = 1);
+  // ��������� ������ � �������� ������
+  r := FsdList.Items[0];
+  CheckTrue(r.e.tag = 0);
+  CheckTrue(r.e.h.v = 1);
+  CheckTrue(r.v = 234);
+end;
+
+procedure TestTsgIdList.TestDelete;
+var
+  v, r: TTestRecord;
+begin
+  CheckTrue(FsdList.Count = 0);
+  v.Init(457, 1);
+  FsdList.Add(@v);
+  r := FsdList.Items[0]^;
+  CheckTrue(r.Equals(v));
+end;
+
+procedure TestTsgIdList.TestFindById;
+var
+  i: Cardinal;
+  v: TTestRecord;
+  r: PTestRecord;
+  id, pid: TId;
+  ok: Boolean;
+begin
+  CheckTrue(FsdList.Count = 0);
+  v.Init(123456, 64321);
+  FsdList.AddAndAssignId(@v);
+  r := FsdList.FindById(1);
+  CheckTrue((r <> nil) and (r.v = 123456));
+  CheckTrue((r.e.h.v = 1) and (r.e.tag = 0));
+  r := FsdList.Items[0];
+  CheckTrue(r.e.tag = 0);
+  CheckTrue(r.e.h.v = 1);
+  CheckTrue(r.v = 123456);
+  FsdList.Clear;
+  for i := 0 to 1000 do
+  begin
+    v.Init(i, 0);
+    FsdList.AddAndAssignId(@v);
+    if i = 100 then
+      id := v.e.h;
+  end;
+  r := FsdList.FindById(id.v);
+  CheckTrue((r <> nil) and (r.v = 100) and (r.e.h.v = 101) and (r.e.tag = 0));
+
+  for i := $8000000 to $8000000 + 1000 do
+  begin
+    v.Init(i, i);
+    FsdList.Add(@v);
+    if i = $8000000 + 500 then
+      id := v.e.h;
+  end;
+  r := FsdList.FindById(id.v);
+  CheckTrue((r <> nil) and (r.v = $8000000 + 500)
+                       and (r.e.h.v = $8000000 + 500) and (r.e.tag = 0));
+
+  for i := 0 to 500 do
+  begin
+    v.Init(i, 0);
+    FsdList.AddAndAssignId(@v);
+  end;
+
+  for i := 2000 to 2500 do
+  begin
+    v.Init(0, i);
+    FsdList.Add(@v);
+  end;
+
+  ok := False;
+  try
+    v.Init(0, 2000);
+    FsdList.Add(@v);
+  except
+    ok := True;
+  end;
+  CheckTrue(ok);
+
+  // ��������� ��������������� ������
+  pid := FsdList.Items[0].e.h;
+  for i := 1 to FsdList.Count - 1 do
+  begin
+    id := FsdList.Items[i].e.h;
+    Check(id.v > pid.v, '�� ������������� ������');
+    pid := id;
+  end;
+end;
+
+procedure TestTsgIdList.TestFindByIdNoOops;
+var
+  i: Integer;
+  v: TTestRecord;
+  r: PTestRecord;
+  id: TId;
+begin
+  CheckTrue(FsdList.Count = 0);
+  for i := 0 to 200 do
+  begin
+    v.Init(0, 0);
+    FsdList.AddAndAssignId(@v);
+    if i = 100 then
+      id := v.e.h;
+  end;
+  r := FsdList.FindByIdNoOops(id.v);
+  CheckTrue((r <> nil) and (r.e.h.v = 101));
+  r := FsdList.FindByIdNoOops(300);
+  CheckTrue(r = nil);
+end;
+
+procedure TestTsgIdList.TestRemoveById;
+var
+  i: Integer;
+  v: TTestRecord;
+  r: PTestRecord;
+begin
+  CheckTrue(FsdList.Count = 0);
+  for i := 0 to 200 do
+  begin
+    v.Init(0, 0);
+    FsdList.AddAndAssignId(@v);
+  end;
+  CheckTrue(FsdList.Count = 201);
+  r := FsdList.FindByIdNoOops(101);
+  CheckTrue(r <> nil);
+  FsdList.RemoveById(101);
+  CheckTrue(FsdList.Count = 200);
+  r := FsdList.FindByIdNoOops(101);
+  CheckTrue(r = nil);
+end;
+
+procedure TestTsgIdList.TestAssign;
+var
+  i: Integer;
+  v: TTestRecord;
+  a, b: PTestRecord;
+  Dest: TsgIdList<TTestRecord>;
+begin
+  CheckTrue(FsdList.Count = 0);
+  for i := 0 to 99 do
+  begin
+    v.Init(0, 0);
+    FsdList.AddAndAssignId(@v);
+  end;
+  Dest := TsgIdList<TTestRecord>.From(TTestRecord.GetMeta^, nil);
+  try
+    Dest.Assign(FsdList);
+    CheckTrue(FsdList.Count = 100);
+    CheckTrue(Dest.Count = 100);
+    for i := 0 to 99 do
+    begin
+      a := FsdList.Items[i];
+      b := Dest.Items[i];
+      CheckTrue(a.Equals(b^));
+      CheckTrue(a.e.h.v = b.e.h.v);
+    end;
+  finally
+    Dest.Free;
+  end;
+end;
+
+{$EndRegion}
+
+{$Region 'TestTsgIdMap'}
+
+var
+  FreedRecords: Integer;
+
+procedure FreeTestRecord(ptr: Pointer);
+var
+  p: PTestRecord;
+begin
+  p := PTestRecord(ptr);
+  Inc(FreedRecords);
+  p^ := Default(TTestRecord);
+end;
+
+procedure TestTsgIdMap.SetUp;
+begin
+  FMap := TsgIdMap<TTestRecord>.From(nil);
+end;
+
+procedure TestTsgIdMap.TearDown;
+begin
+  FMap.Free;
+end;
+
+procedure TestTsgIdMap.CheckNode(
+  p: TsgMapIterator<Cardinal, TTestRecord>.PNode);
+begin
+  CheckTrue(FIndex < Length(FExpected));
+  CheckTrue(p.k = FExpected[FIndex]);
+  Inc(FIndex);
+end;
+
+procedure TestTsgIdMap.TestAdd;
+var
+  p, r: PTestRecord;
+begin
+  p := FMap.Add(10);
+  CheckTrue(p <> nil);
+  CheckTrue(p.e.tag = 0);
+  CheckTrue(p.e.h.v = 0);
+  CheckTrue(p.v = 0);
+  CheckTrue(p.s = '');
+  p.Init(123, 10);
+  p.s := 'ten';
+  r := FMap.Get(10);
+  CheckTrue(r = p);
+  CheckTrue((r.v = 123) and (r.e.h.v = 10) and (r.s = 'ten'));
+  CheckTrue(FMap.Get(11) = nil);
+  CheckTrue(FMap.Items[10]^.v = 123);
+end;
+
+procedure TestTsgIdMap.TestAddExisting;
+var
+  p, q: PTestRecord;
+begin
+  p := FMap.Add(7);
+  p.Init(42, 7);
+  q := FMap.Add(7);
+  CheckTrue(q = p);
+  CheckTrue(q.v = 42);
+  CheckTrue(FMap.Map.Count(7) = 1);
+end;
+
+procedure TestTsgIdMap.TestPut;
+var
+  v: TTestRecord;
+  r: PTestRecord;
+begin
+  v.Init(100, 5);
+  v.e.tag := 7;
+  v.s := 'five';
+  FMap.Put(5, @v);
+  r := FMap.Get(5);
+  CheckTrue(r <> nil);
+  CheckTrue(r <> @v);
+  CheckTrue(r.Equals(v));
+  v.Init(200, 5);
+  v.e.tag := 9;
+  v.s := 'updated';
+  FMap.Put(5, @v);
+  r := FMap.Get(5);
+  CheckTrue(r <> nil);
+  CheckTrue(r.Equals(v));
+  CheckTrue(FMap.Map.Count(5) = 1);
+end;
+
+procedure TestTsgIdMap.TestItems;
+var
+  v: TTestRecord;
+  r: PTestRecord;
+begin
+  v.Init(77, 3);
+  v.e.tag := 1;
+  v.s := 'item';
+  FMap.Items[3] := @v;
+  r := FMap.Items[3];
+  CheckTrue(r <> nil);
+  CheckTrue(r.Equals(v));
+  v.Init(88, 3);
+  v.e.tag := 2;
+  v.s := 'item2';
+  FMap.Items[3] := @v;
+  r := FMap.Items[3];
+  CheckTrue(r <> nil);
+  CheckTrue(r.Equals(v));
+  CheckTrue(FMap.Items[4] = nil);
+end;
+
+procedure TestTsgIdMap.TestClear;
+var
+  p: PTestRecord;
+begin
+  p := FMap.Add(1);
+  p.Init(10, 1);
+  p.s := 'a';
+  p := FMap.Add(2);
+  p.Init(20, 2);
+  p.s := 'b';
+  FMap.Clear;
+  CheckTrue(FMap.Get(1) = nil);
+  CheckTrue(FMap.Get(2) = nil);
+  CheckTrue(FMap.Map.Count(1) = 0);
+  p := FMap.Add(3);
+  p.Init(30, 3);
+  CheckTrue(FMap.Get(3) = p);
+  CheckTrue(FMap.Get(3).v = 30);
+end;
+
+procedure TestTsgIdMap.TestOrder;
+const
+  ids: array [0..6] of Cardinal = (5, 1, 4, 2, 3, 100, 50);
+  expected: array [0..6] of Cardinal = (1, 2, 3, 4, 5, 50, 100);
+var
+  i: Integer;
+  p: PTestRecord;
+begin
+  for i := 0 to High(ids) do
+  begin
+    p := FMap.Add(ids[i]);
+    p.Init(ids[i], ids[i]);
+  end;
+  SetLength(FExpected, Length(expected));
+  for i := 0 to High(expected) do
+    FExpected[i] := expected[i];
+  FIndex := 0;
+  FMap.Map.Inorder(CheckNode);
+  CheckTrue(FIndex = Length(FExpected));
+end;
+
+procedure TestTsgIdMap.TestOnFree;
+var
+  Map: TsgIdMap<TTestRecord>;
+  p: PTestRecord;
+  i: Integer;
+begin
+  FreedRecords := 0;
+  Map := TsgIdMap<TTestRecord>.From(FreeTestRecord);
+  for i := 1 to 3 do
+  begin
+    p := Map.Add(i);
+    p.Init(i * 10, i);
+    p.s := 'x';
+  end;
+  Map.Clear;
+  CheckTrue(FreedRecords = 3);
+  CheckTrue(Map.Get(1) = nil);
+  for i := 4 to 5 do
+  begin
+    p := Map.Add(i);
+    p.Init(i * 10, i);
+  end;
+  Map.Free;
+  CheckTrue(FreedRecords = 5);
+end;
+
+{$EndRegion}
+
 {$Region 'TVector'}
 
 constructor TVector.From(x, y, z: Double);
@@ -5621,6 +6227,9 @@ initialization
   RegisterTest(TsgRecordListTest.Suite);
   RegisterTest(TsgMapTest.Suite);
   RegisterTest(TsgSetTest.Suite);
+  RegisterTest(TestTsgTaggedList.Suite);
+  RegisterTest(TestTsgIdList.Suite);
+  RegisterTest(TestTsgIdMap.Suite);
 
 end.
 
