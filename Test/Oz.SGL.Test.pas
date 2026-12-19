@@ -5408,11 +5408,11 @@ begin
     a.e.tag := i;
     FsdList.Add(@a);
     CheckTrue(FsdList.Count = i);
-    // ������� � ��������� ����������
+    // считать и проверить содержимое
     b := FsdList.Items[i - 1]^;
     CheckTrue(b.v = i);
     CheckTrue(a.Equals(b));
-    // ��������� ��� ����� ����������� ��������
+    // проверить все ранее добавленные значения
     for j := 1 to i do
     begin
       a.Init(j, j + 1);
@@ -5599,7 +5599,7 @@ begin
   CheckTrue(Item.v = 234);
   FsdList.Add(@Item);
   CheckTrue(FsdList.Count = 1);
-  // ��������� ������ � �������� ������
+   // проверяем доступ к элементу списка
   r := FsdList.Items[0];
   CheckTrue(r.e.tag = 0);
   CheckTrue(r.e.h.v = 1);
@@ -5678,12 +5678,12 @@ begin
   end;
   CheckTrue(ok);
 
-  // ��������� ��������������� ������
+  // проверить упорядоченность списка
   pid := FsdList.Items[0].e.h;
   for i := 1 to FsdList.Count - 1 do
   begin
     id := FsdList.Items[i].e.h;
-    Check(id.v > pid.v, '�� ������������� ������');
+    Check(id.v > pid.v, 'не упорядоченный список'');
     pid := id;
   end;
 end;
