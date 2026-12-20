@@ -399,6 +399,8 @@ type
     procedure Init(Meta: PsgItemMeta; BlockSize: Cardinal);
     // Free the region
     procedure Free; inline;
+    // Erases all elements from the memory region.
+    procedure Clear; inline;
     // Add item
     function AddItem: Pointer;
     // Dispose count items
@@ -1368,6 +1370,11 @@ end;
 procedure TSegmentedRegion.Free;
 begin
   FRegion.Free;
+end;
+
+procedure TSegmentedRegion.Clear;
+begin
+  FRegion.Clear;
 end;
 
 function TSegmentedRegion.AddItem: Pointer;

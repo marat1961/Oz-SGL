@@ -786,6 +786,8 @@ type
   public
     constructor From(PairMeta: PsgTupleMeta; ExpectedSize: Integer; Hasher: PsgHasher);
     procedure Free;
+    // Erases all elements from the map.
+    procedure Clear;
     // Already initialized
     function Valid: Boolean; inline;
     // Find item by key
@@ -852,6 +854,12 @@ type
     function InsertOrAssign(const pair: TsgPair<Key, T>): PPair; inline;
     // Return a temporary variable
     function GetTemporaryPair: PPair; inline;
+    // Return max id
+    function MaximumId: Integer;
+    // Add and assign id to Value
+    function AddAndAssignId(var pair: TPair): Integer;
+    // Assign Source
+    procedure Assign(const Source: TsgHashMap<Key, T>);
     // Return the iterator to the beginning
     function Begins: TsgHashMapIterator<Key, T>; inline;
     // Next to the last one.
@@ -3457,6 +3465,20 @@ begin
   FillChar(Self, sizeof(Self), 0);
 end;
 
+procedure TsgCustomHashMap.Clear;
+var
+  i: Integer;
+  entry: pEntry;
+begin
+  Check(Valid);
+  FCollisions.Clear;
+  for i := 0 to FEntries.Count - 1 do
+  begin
+    entry := FEntries.GetItemPtr(i);
+    entry.root := nil;
+  end;
+end;
+
 function TsgCustomHashMap.Valid: Boolean;
 begin
   Result := FEntries.Meta.h.Valid and FCollisions.Meta.h.Valid;
@@ -3587,6 +3609,32 @@ end;
 function TsgHashMap<Key, T>.InsertOrAssign(const pair: TsgPair<Key, T>): PPair;
 begin
   Result := PPair(FMap.InsertOrAssign(@pair));
+end;
+
+function TsgHashMap<Key, T>.MaximumId: Integer;
+begin
+  Result := Count;
+end;
+
+function TsgHashMap<Key, T>.AddAndAssignId(var pair: TPair): Integer;
+begin
+  Result := MaximumId + 1;
+  PsgEntry(@pair.Value).h.v := Result;
+  Insert(pair);
+end;
+
+procedure TsgHashMap<Key, T>.Assign(const Source: TsgHashMap<Key, T>);
+var
+  it: TsgCustomHashMapIterator;
+begin
+  if @Source = @Self then exit;
+  FMap.Clear;
+  it := Source.FMap.Begins;
+  while it <> Source.FMap.Ends do
+  begin
+    FMap.Insert(it.GetKey);
+    it.Next;
+  end;
 end;
 
 function TsgHashMap<Key, T>.Begins: TsgHashMapIterator<Key, T>;
