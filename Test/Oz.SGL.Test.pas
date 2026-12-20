@@ -550,6 +550,11 @@ type
   PHashMapPair = ^THashMapPair;
   TIter = TsgHashMapIterator<TVector, Integer>;
 
+  THashMapValue = record
+    e: TEntry;
+    v: Integer;
+  end;
+
   TsgHashMapTest = class(TTestCase)
   strict private
     Map: TsgHashMap<TVector, Integer>;
@@ -565,6 +570,9 @@ type
     procedure TestPairIterator;
     procedure TestKeyIterator;
     procedure TestValuesIterator;
+    procedure TestMaximumId;
+    procedure TestAddAndAssignId;
+    procedure TestAssign;
   end;
 
 {$EndRegion}
@@ -5201,6 +5209,117 @@ begin
   CheckTrue(value = pair.Value);
   it.Next;
   CheckTrue(it = Map.Ends);
+end;
+
+procedure TsgHashMapTest.TestMaximumId;
+var
+  M: TsgHashMap<Integer, THashMapValue>;
+  pair: TsgPair<Integer, THashMapValue>;
+begin
+  M := TsgHashMap<Integer, THashMapValue>.From(300, nil, nil);
+  try
+    CheckTrue(M.MaximumId = 0);
+    pair.Key := 5;
+    pair.Value.e.tag := 0;
+    pair.Value.e.h.v := 0;
+    pair.Value.v := 50;
+    CheckTrue(M.AddAndAssignId(pair) = 1);
+    CheckTrue(M.MaximumId = 1);
+    pair.Key := 42;
+    pair.Value.e.tag := 0;
+    pair.Value.e.h.v := 0;
+    pair.Value.v := 420;
+    CheckTrue(M.AddAndAssignId(pair) = 2);
+    CheckTrue(M.MaximumId = 2);
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TsgHashMapTest.TestAddAndAssignId;
+var
+  M: TsgHashMap<Integer, THashMapValue>;
+  pair: TsgPair<Integer, THashMapValue>;
+  r: TsgHashMap<Integer, THashMapValue>.PPair;
+  id: Integer;
+begin
+  M := TsgHashMap<Integer, THashMapValue>.From(300, nil, nil);
+  try
+    pair.Key := 100;
+    pair.Value.e.tag := 0;
+    pair.Value.e.h.v := 0;
+    pair.Value.v := 10;
+    id := M.AddAndAssignId(pair);
+    CheckTrue(id = 1);
+    CheckTrue(pair.Key = 100);
+    CheckTrue(pair.Value.e.h.v = 1);
+    CheckTrue(M.Count = 1);
+    r := M.Find(100);
+    CheckTrue((r <> nil) and (r.Value.v = 10) and (r.Value.e.h.v = 1));
+
+    pair.Key := 200;
+    pair.Value.e.tag := 0;
+    pair.Value.e.h.v := 0;
+    pair.Value.v := 20;
+    id := M.AddAndAssignId(pair);
+    CheckTrue(id = 2);
+    CheckTrue(pair.Key = 200);
+    CheckTrue(pair.Value.e.h.v = 2);
+    CheckTrue(M.Count = 2);
+    r := M.Find(200);
+    CheckTrue((r <> nil) and (r.Value.v = 20) and (r.Value.e.h.v = 2));
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TsgHashMapTest.TestAssign;
+var
+  Src, Dest, Empty: TsgHashMap<Integer, THashMapValue>;
+  pair: TsgPair<Integer, THashMapValue>;
+  r: TsgHashMap<Integer, THashMapValue>.PPair;
+begin
+  Src := TsgHashMap<Integer, THashMapValue>.From(300, nil, nil);
+  Dest := TsgHashMap<Integer, THashMapValue>.From(300, nil, nil);
+  Empty := TsgHashMap<Integer, THashMapValue>.From(300, nil, nil);
+  try
+    pair.Key := 10;
+    pair.Value.e.tag := 0;
+    pair.Value.e.h.v := 0;
+    pair.Value.v := 100;
+    Src.AddAndAssignId(pair);
+    pair.Key := 20;
+    pair.Value.e.tag := 0;
+    pair.Value.e.h.v := 0;
+    pair.Value.v := 200;
+    Src.AddAndAssignId(pair);
+
+    pair.Key := 99;
+    pair.Value.e.tag := 0;
+    pair.Value.e.h.v := 0;
+    pair.Value.v := 999;
+    Dest.Insert(pair);
+    Dest.Assign(Src);
+    CheckTrue(Dest.Count = 2);
+    CheckTrue(Dest.MaximumId = 2);
+    CheckTrue(Dest.Find(99) = nil);
+    r := Dest.Find(10);
+    CheckTrue((r <> nil) and (r.Value.v = 100) and (r.Value.e.h.v = 1));
+    r := Dest.Find(20);
+    CheckTrue((r <> nil) and (r.Value.v = 200) and (r.Value.e.h.v = 2));
+
+    Dest.Assign(Dest);
+    CheckTrue(Dest.Count = 2);
+    CheckTrue(Dest.MaximumId = 2);
+
+    Dest.Assign(Empty);
+    CheckTrue(Dest.Count = 0);
+    CheckTrue(Dest.MaximumId = 0);
+  finally
+    Empty.Free;
+    Dest.Free;
+    Src.Free;
+  end;
 end;
 
 {$EndRegion}
