@@ -5683,7 +5683,7 @@ begin
   for i := 1 to FsdList.Count - 1 do
   begin
     id := FsdList.Items[i].e.h;
-    Check(id.v > pid.v, 'не упорядоченный список'');
+    Check(id.v > pid.v, 'не упорядоченный список');
     pid := id;
   end;
 end;
